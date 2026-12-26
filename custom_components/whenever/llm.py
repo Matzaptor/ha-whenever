@@ -43,6 +43,9 @@ Triggers (any of them fires the request):
  {"trigger":"numeric_state","entity_id":"sensor.temp","above":25}
  {"trigger":"time","at":"20:00:00"}
  {"trigger":"sun","event":"sunset","offset":"-00:30:00"}
+"from" with "to" matches only a direct change, and devices pass through other states
+(a robot goes cleaning, returning, docked). To know when something finished, prefer a
+sensor that says it is running, from "on" to "off"; otherwise give only "to".
 Conditions (all must be true):
  {"condition":"state","entity_id":"input_boolean.fed","state":"off"}
  {"condition":"not","conditions":[...]}, also "and", "or"

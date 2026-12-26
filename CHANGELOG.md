@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+### Fixed
+
+- A conversation agent could save a request that never fired, asking a state to change
+  directly when devices pass through others (a robot goes cleaning, returning, docked). The
+  tool now explains it.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
