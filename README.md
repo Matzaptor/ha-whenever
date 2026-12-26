@@ -56,8 +56,9 @@ A request is written by a language model, so it is checked against **allow lists
 
 **What these checks do not cover.** Read this before exposing entities:
 
-- Only what a script names in its sequence is checked. A script that uses templates, or
-  calls services without entities, does whatever it was written to do.
+- Scripts are followed through the entities they name and the scripts they call. What a script
+  does through templates, areas, labels, devices or actions without entities is not checked,
+  nor is what it sets off in your automations.
 - A switch or button that opens a door is just a switch: list it under *Excluded entities*.
 - A cover without a device class is not recognized as a door or a gate.
 - An entity that your own automations react to can set off anything they do.

@@ -17,7 +17,7 @@ from typing import Any
 from homeassistant.components.cover import CoverDeviceClass
 from homeassistant.components.homeassistant import async_should_expose
 from homeassistant.components.homeassistant.scene import entities_in_scene
-from homeassistant.components.script import entities_in_script
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, entities_in_script
 from homeassistant.core import HomeAssistant, split_entity_id, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
@@ -232,6 +232,17 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
+def _mappings(value: Any) -> Iterator[Mapping[str, Any]]:
+    """Yield every object of a configuration."""
+    if isinstance(value, Mapping):
+        yield value
+        for item in value.values():
+            yield from _mappings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _mappings(item)
+
+
 def _reject_templates(value: Any, where: str) -> None:
     if isinstance(value, Mapping):
         for key, item in value.items():
@@ -319,7 +330,10 @@ class PolicyChecker:
         # Groups, scripts and scenes are only as safe as what is inside them.
         members: list[str] = []
         if domain == "script":
-            members = entities_in_script(self._hass, entity_id)
+            members = [
+                *entities_in_script(self._hass, entity_id),
+                *self._called_by_script(entity_id),
+            ]
         elif domain == "scene":
             members = entities_in_scene(self._hass, entity_id)
         if state is not None:
@@ -328,6 +342,35 @@ class PolicyChecker:
                 members = [*members, *group]
         for member in members:
             self._check_controllable(member, service, seen)
+
+    def _called_by_script(self, entity_id: str) -> list[str]:
+        """Return what a script reaches without naming it as a target.
+
+        referenced_entities does not see "action: script.name", the entities of
+        scene.apply, nor the domain of an action without an entity.
+        """
+        component = self._hass.data.get(SCRIPT_DOMAIN)
+        entity = component.get_entity(entity_id) if component else None
+        script = getattr(entity, "script", None)
+        if script is None:
+            return []
+        members: list[str] = []
+        for step in _mappings(script.sequence):
+            if "device_id" in step and step.get("domain") in DENIED_DOMAINS:
+                raise PolicyError(f"{entity_id} acts on a {step['domain']} device")
+            action = step.get("action")
+            if not isinstance(action, str) or "." not in action:
+                continue
+            domain, name = action.split(".", 1)
+            if domain in DENIED_DOMAINS:
+                raise PolicyError(f"{entity_id} uses {action}, never allowed")
+            if domain == "script" and name not in _SCRIPT_ADMIN_SERVICES:
+                members.append(action)
+            elif action in ("scene.apply", "scene.create"):
+                entities = step.get("data", {})
+                if isinstance(entities, Mapping):
+                    members.extend(map(str, entities.get("entities", {})))
+        return members
 
     def _check_target(self, entity_id: str, service: str) -> None:
         self._exists(entity_id)

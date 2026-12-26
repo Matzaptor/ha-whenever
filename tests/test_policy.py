@@ -1,5 +1,6 @@
 """The allow lists: everything not listed is refused."""
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -324,6 +325,30 @@ async def test_scripts_and_scenes(hass: HomeAssistant) -> None:
                         }
                     ]
                 },
+                "direct": {"sequence": [{"action": "script.unlock"}]},
+                "by_area": {
+                    "sequence": [
+                        {
+                            "if": [{"condition": "sun", "after": "sunset"}],
+                            "then": [
+                                {
+                                    "action": "lock.unlock",
+                                    "target": {"area_id": "hall"},
+                                }
+                            ],
+                        }
+                    ]
+                },
+                "calls_lights": {"sequence": [{"action": "script.lights"}]},
+                "loops": {"sequence": [{"action": "script.loops"}]},
+                "applies": {
+                    "sequence": [
+                        {
+                            "action": "scene.apply",
+                            "data": {"entities": {"lock.front": "unlocked"}},
+                        }
+                    ]
+                },
                 "indirect": {
                     "sequence": [
                         {
@@ -346,7 +371,16 @@ async def test_scripts_and_scenes(hass: HomeAssistant) -> None:
         },
     )
     await hass.async_block_till_done()
-    for name in ("lights", "unlock", "indirect"):
+    for name in (
+        "lights",
+        "unlock",
+        "indirect",
+        "direct",
+        "by_area",
+        "calls_lights",
+        "loops",
+        "applies",
+    ):
         expose(hass, f"script.{name}")
     for name in ("evening", "open_up"):
         expose(hass, f"scene.{name}")
@@ -354,6 +388,8 @@ async def test_scripts_and_scenes(hass: HomeAssistant) -> None:
     checker.check_actions(
         [
             call("script.lights"),
+            call("script.calls_lights"),
+            call("script.loops"),
             call("script.turn_on", "script.lights"),
             call("scene.turn_on", "scene.evening"),
             {"scene": "scene.evening"},
@@ -361,6 +397,9 @@ async def test_scripts_and_scenes(hass: HomeAssistant) -> None:
     )
     for step in (
         call("script.unlock"),
+        call("script.direct"),
+        call("script.by_area"),
+        call("script.applies"),
         call("script.turn_on", "script.indirect"),
         call("scene.turn_on", "scene.open_up"),
         {"scene": "scene.open_up"},
@@ -423,3 +462,29 @@ def test_too_much(hass: HomeAssistant) -> None:
         checker.check_conditions([deep])
     with pytest.raises(PolicyError, match="Too many"):
         checker.check_actions([{"delay": 1}] * 101)
+
+
+def test_script_with_a_lock_device(hass: HomeAssistant) -> None:
+    """A device action on a lock inside a script is found."""
+    sequence = [{"device_id": "x", "domain": "lock", "type": "unlock"}]
+    entity = SimpleNamespace(
+        script=SimpleNamespace(sequence=sequence), referenced_entities=[]
+    )
+    hass.data["script"] = SimpleNamespace(get_entity=lambda entity_id: entity)
+    hass.states.async_set("script.door", "off")
+    expose(hass, "script.door")
+    with pytest.raises(PolicyError, match="lock device"):
+        PolicyChecker(hass, Policy()).check_actions([call("script.door")])
+
+
+def test_script_that_cannot_be_read(hass: HomeAssistant) -> None:
+    """Without its sequence, and with unreadable data, a script is taken as named."""
+    hass.states.async_set("script.ghost", "off")
+    expose(hass, "script.ghost")
+    PolicyChecker(hass, Policy()).check_actions([call("script.ghost")])
+    entity = SimpleNamespace(
+        script=SimpleNamespace(sequence=[{"action": "scene.apply", "data": "x"}]),
+        referenced_entities=[],
+    )
+    hass.data["script"] = SimpleNamespace(get_entity=lambda entity_id: entity)
+    PolicyChecker(hass, Policy()).check_actions([call("script.ghost")])
