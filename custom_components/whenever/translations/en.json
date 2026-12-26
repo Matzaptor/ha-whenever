@@ -1,0 +1,190 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Whenever",
+        "description": "Add requests that your conversation agent can create, list and cancel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "What requests may do",
+        "data": {
+          "excluded_entities": "Excluded entities",
+          "allow_openings": "Allow opening doors, gates, garages and windows",
+          "watch_any": "Watch any entity and use templates",
+          "extra_actions": "Additional allowed actions",
+          "max_requests": "Maximum open requests",
+          "grace_minutes": "Minutes of delay accepted"
+        },
+        "data_description": {
+          "excluded_entities": "Requests can never act on these, nor on scripts, scenes or groups that contain them.",
+          "allow_openings": "Off: requests can only close or stop them.",
+          "watch_any": "Off: triggers and conditions read only exposed entities, people, zones and the sun. On: whoever talks to the agent can be told about any state.",
+          "extra_actions": "One domain.name per line. Their data is not checked: add only what you trust. Lock and alarm actions stay forbidden.",
+          "grace_minutes": "A scheduled run missed while Home Assistant was off still happens within this delay."
+        }
+      }
+    },
+    "error": {
+      "invalid_action": "Write each as domain.name. Lock and alarm actions are not allowed."
+    }
+  },
+  "services": {
+    "create": {
+      "name": "Create request",
+      "description": "Save a request to do something later.",
+      "fields": {
+        "summary": {
+          "name": "Summary",
+          "description": "What the request does"
+        },
+        "triggers": {
+          "name": "Triggers",
+          "description": "Any of them fires the request"
+        },
+        "conditions": {
+          "name": "Conditions",
+          "description": "All must be true"
+        },
+        "actions": {
+          "name": "Actions",
+          "description": "What to do"
+        },
+        "at": {
+          "name": "At",
+          "description": "One date and time"
+        },
+        "recurrence": {
+          "name": "Recurrence",
+          "description": "rrule, time, after, before, except_dates"
+        },
+        "max_runs": {
+          "name": "Maximum runs",
+          "description": "0 means no limit"
+        },
+        "not_before": {
+          "name": "Not before",
+          "description": "Ignored until then"
+        },
+        "expires": {
+          "name": "Expires",
+          "description": "The request ends then"
+        },
+        "cooldown": {
+          "name": "Cooldown",
+          "description": "Seconds between two runs"
+        }
+      }
+    },
+    "update": {
+      "name": "Change request",
+      "description": "Change a saved request.",
+      "fields": {
+        "request_id": {
+          "name": "Request",
+          "description": "Identifier of the request"
+        },
+        "summary": {
+          "name": "Summary",
+          "description": "What the request does"
+        },
+        "triggers": {
+          "name": "Triggers",
+          "description": "Any of them fires the request"
+        },
+        "conditions": {
+          "name": "Conditions",
+          "description": "All must be true"
+        },
+        "actions": {
+          "name": "Actions",
+          "description": "What to do"
+        },
+        "at": {
+          "name": "At",
+          "description": "One date and time"
+        },
+        "recurrence": {
+          "name": "Recurrence",
+          "description": "rrule, time, after, before, except_dates"
+        },
+        "max_runs": {
+          "name": "Maximum runs",
+          "description": "0 means no limit"
+        },
+        "not_before": {
+          "name": "Not before",
+          "description": "Ignored until then"
+        },
+        "expires": {
+          "name": "Expires",
+          "description": "The request ends then"
+        },
+        "cooldown": {
+          "name": "Cooldown",
+          "description": "Seconds between two runs"
+        }
+      }
+    },
+    "list": {
+      "name": "List requests",
+      "description": "List the saved requests.",
+      "fields": {
+        "include_finished": {
+          "name": "Include finished",
+          "description": "Also list finished requests"
+        }
+      }
+    },
+    "pause": {
+      "name": "Pause request",
+      "description": "Pause a request.",
+      "fields": {
+        "request_id": {
+          "name": "Request",
+          "description": "Identifier of the request"
+        },
+        "until": {
+          "name": "Until",
+          "description": "When to resume"
+        }
+      }
+    },
+    "resume": {
+      "name": "Resume request",
+      "description": "Resume a paused request.",
+      "fields": {
+        "request_id": {
+          "name": "Request",
+          "description": "Identifier of the request"
+        }
+      }
+    },
+    "skip_next": {
+      "name": "Skip next run",
+      "description": "Skip the next run of a request.",
+      "fields": {
+        "request_id": {
+          "name": "Request",
+          "description": "Identifier of the request"
+        }
+      }
+    },
+    "cancel": {
+      "name": "Cancel request",
+      "description": "Cancel a request.",
+      "fields": {
+        "request_id": {
+          "name": "Request",
+          "description": "Identifier of the request"
+        }
+      }
+    }
+  }
+}
