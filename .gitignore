@@ -1,0 +1,11 @@
+CLAUDE.local.md
+__pycache__/
+.venv/
+*.env
+.coverage
+.*_cache/
+# Working drafts and local notes, not part of the public repository
+CLAUDE.md
+DESIGN.md
+RESEARCH.md
+tests/testing_config/
