@@ -1,0 +1,190 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Whenever",
+        "description": "Aggiunge richieste che l'agente di conversazione può creare, elencare e annullare."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Già configurata."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Cosa possono fare le richieste",
+        "data": {
+          "excluded_entities": "Entità escluse",
+          "allow_openings": "Permetti di aprire porte, cancelli, garage e finestre",
+          "watch_any": "Osserva qualsiasi entità e usa i template",
+          "extra_actions": "Azioni aggiuntive permesse",
+          "max_requests": "Richieste aperte massime",
+          "grace_minutes": "Minuti di ritardo accettati"
+        },
+        "data_description": {
+          "excluded_entities": "Le richieste non possono mai agire su queste, né su script, scene o gruppi che le contengono.",
+          "allow_openings": "Spento: le richieste possono solo chiuderli o fermarli.",
+          "watch_any": "Spento: trigger e condizioni leggono solo entità esposte, persone, zone e sole. Acceso: chi parla con l'agente può farsi dire qualsiasi stato.",
+          "extra_actions": "Una dominio.nome per riga. I loro dati non vengono controllati: aggiungi solo ciò di cui ti fidi. Serrature e antifurto restano vietati.",
+          "grace_minutes": "Un orario perso con Home Assistant spento viene eseguito comunque entro questo ritardo."
+        }
+      }
+    },
+    "error": {
+      "invalid_action": "Scrivi ogni azione come dominio.nome. Serrature e antifurto non sono ammessi."
+    }
+  },
+  "services": {
+    "create": {
+      "name": "Crea richiesta",
+      "description": "Salva una richiesta da eseguire più avanti.",
+      "fields": {
+        "summary": {
+          "name": "Riassunto",
+          "description": "Cosa fa la richiesta"
+        },
+        "triggers": {
+          "name": "Trigger",
+          "description": "Ne basta uno per far scattare la richiesta"
+        },
+        "conditions": {
+          "name": "Condizioni",
+          "description": "Devono essere tutte vere"
+        },
+        "actions": {
+          "name": "Azioni",
+          "description": "Cosa fare"
+        },
+        "at": {
+          "name": "Il",
+          "description": "Una data e ora precise"
+        },
+        "recurrence": {
+          "name": "Ricorrenza",
+          "description": "rrule, time, after, before, except_dates"
+        },
+        "max_runs": {
+          "name": "Esecuzioni massime",
+          "description": "0 vuol dire senza limite"
+        },
+        "not_before": {
+          "name": "Non prima del",
+          "description": "Ignorata fino ad allora"
+        },
+        "expires": {
+          "name": "Scadenza",
+          "description": "La richiesta termina allora"
+        },
+        "cooldown": {
+          "name": "Pausa minima",
+          "description": "Secondi fra due esecuzioni"
+        }
+      }
+    },
+    "update": {
+      "name": "Modifica richiesta",
+      "description": "Modifica una richiesta salvata.",
+      "fields": {
+        "request_id": {
+          "name": "Richiesta",
+          "description": "Identificativo della richiesta"
+        },
+        "summary": {
+          "name": "Riassunto",
+          "description": "Cosa fa la richiesta"
+        },
+        "triggers": {
+          "name": "Trigger",
+          "description": "Ne basta uno per far scattare la richiesta"
+        },
+        "conditions": {
+          "name": "Condizioni",
+          "description": "Devono essere tutte vere"
+        },
+        "actions": {
+          "name": "Azioni",
+          "description": "Cosa fare"
+        },
+        "at": {
+          "name": "Il",
+          "description": "Una data e ora precise"
+        },
+        "recurrence": {
+          "name": "Ricorrenza",
+          "description": "rrule, time, after, before, except_dates"
+        },
+        "max_runs": {
+          "name": "Esecuzioni massime",
+          "description": "0 vuol dire senza limite"
+        },
+        "not_before": {
+          "name": "Non prima del",
+          "description": "Ignorata fino ad allora"
+        },
+        "expires": {
+          "name": "Scadenza",
+          "description": "La richiesta termina allora"
+        },
+        "cooldown": {
+          "name": "Pausa minima",
+          "description": "Secondi fra due esecuzioni"
+        }
+      }
+    },
+    "list": {
+      "name": "Elenca richieste",
+      "description": "Elenca le richieste salvate.",
+      "fields": {
+        "include_finished": {
+          "name": "Includi terminate",
+          "description": "Elenca anche quelle terminate"
+        }
+      }
+    },
+    "pause": {
+      "name": "Sospendi richiesta",
+      "description": "Sospende una richiesta.",
+      "fields": {
+        "request_id": {
+          "name": "Richiesta",
+          "description": "Identificativo della richiesta"
+        },
+        "until": {
+          "name": "Fino al",
+          "description": "Quando riprendere"
+        }
+      }
+    },
+    "resume": {
+      "name": "Riprendi richiesta",
+      "description": "Riprende una richiesta sospesa.",
+      "fields": {
+        "request_id": {
+          "name": "Richiesta",
+          "description": "Identificativo della richiesta"
+        }
+      }
+    },
+    "skip_next": {
+      "name": "Salta la prossima",
+      "description": "Salta la prossima esecuzione.",
+      "fields": {
+        "request_id": {
+          "name": "Richiesta",
+          "description": "Identificativo della richiesta"
+        }
+      }
+    },
+    "cancel": {
+      "name": "Annulla richiesta",
+      "description": "Annulla una richiesta.",
+      "fields": {
+        "request_id": {
+          "name": "Richiesta",
+          "description": "Identificativo della richiesta"
+        }
+      }
+    }
+  }
+}

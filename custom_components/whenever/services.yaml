@@ -1,0 +1,110 @@
+create:
+  fields:
+    summary:
+      required: true
+      selector:
+        text:
+    triggers:
+      selector:
+        object:
+    conditions:
+      selector:
+        object:
+    actions:
+      required: true
+      selector:
+        object:
+    at:
+      selector:
+        text:
+    recurrence:
+      selector:
+        object:
+    max_runs:
+      selector:
+        number:
+          min: 0
+          mode: box
+    not_before:
+      selector:
+        text:
+    expires:
+      selector:
+        text:
+    cooldown:
+      selector:
+        number:
+          min: 0
+          mode: box
+update:
+  fields:
+    request_id:
+      required: true
+      selector:
+        text:
+    summary:
+      selector:
+        text:
+    triggers:
+      selector:
+        object:
+    conditions:
+      selector:
+        object:
+    actions:
+      selector:
+        object:
+    at:
+      selector:
+        text:
+    recurrence:
+      selector:
+        object:
+    max_runs:
+      selector:
+        number:
+          min: 0
+          mode: box
+    not_before:
+      selector:
+        text:
+    expires:
+      selector:
+        text:
+    cooldown:
+      selector:
+        number:
+          min: 0
+          mode: box
+list:
+  fields:
+    include_finished:
+      selector:
+        boolean:
+pause:
+  fields:
+    request_id:
+      required: true
+      selector:
+        text:
+    until:
+      selector:
+        text:
+resume:
+  fields:
+    request_id:
+      required: true
+      selector:
+        text:
+skip_next:
+  fields:
+    request_id:
+      required: true
+      selector:
+        text:
+cancel:
+  fields:
+    request_id:
+      required: true
+      selector:
+        text:

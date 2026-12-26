@@ -1,0 +1,25 @@
+{
+  "services": {
+    "create": {
+      "service": "mdi:calendar-plus"
+    },
+    "update": {
+      "service": "mdi:calendar-edit"
+    },
+    "list": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "pause": {
+      "service": "mdi:pause"
+    },
+    "resume": {
+      "service": "mdi:play"
+    },
+    "skip_next": {
+      "service": "mdi:skip-next"
+    },
+    "cancel": {
+      "service": "mdi:calendar-remove"
+    }
+  }
+}

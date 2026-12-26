@@ -1,0 +1,744 @@
+"""Store the requests, arm their triggers and run their actions."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime, timedelta
+import logging
+from typing import Any, cast
+from uuid import uuid4
+
+from homeassistant.components import persistent_notification
+from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    condition as condition_helper,
+    config_validation as cv,
+    script as script_helper,
+    trigger as trigger_helper,
+)
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_point_in_time
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    DEFAULT_GRACE_MINUTES,
+    DEFAULT_MAX_REQUESTS,
+    DOMAIN,
+    KEEP_FINISHED,
+    MAX_RUNS_PER_HOUR,
+    MIN_COOLDOWN_SECONDS,
+    SIGNAL_UPDATED,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
+from .policy import Policy, PolicyChecker
+from .schedule import Recurrence, local_datetime
+
+_LOGGER = logging.getLogger(__name__)
+
+ACTIVE = "active"
+PAUSED = "paused"
+DONE = "done"
+EXPIRED = "expired"
+CANCELLED = "cancelled"
+OPEN_STATES = (ACTIVE, PAUSED)
+
+# The fields that describe a request, as given by whoever creates it.
+DEFINITION_KEYS = (
+    "summary",
+    "triggers",
+    "conditions",
+    "actions",
+    "at",
+    "recurrence",
+    "max_runs",
+    "not_before",
+    "expires",
+    "cooldown",
+)
+_SCHEDULE_KEYS = frozenset({"triggers", "at", "recurrence", "not_before"})
+
+_MESSAGES = {
+    "en": {
+        "expired": "The request expired without ever running.",
+        "missed": "A scheduled run was missed while Home Assistant was not running.",
+        "failed": "The request failed: {error}",
+        "stopped": "The request was paused: {error}",
+    },
+    "it": {
+        "expired": "La richiesta è scaduta senza essere mai scattata.",
+        "missed": "Un'esecuzione programmata è stata persa mentre Home Assistant non era attivo.",
+        "failed": "La richiesta non è riuscita: {error}",
+        "stopped": "La richiesta è stata sospesa: {error}",
+    },
+}
+
+
+class RequestError(HomeAssistantError):
+    """A request is invalid or cannot be changed."""
+
+
+@dataclass(slots=True)
+class Request:
+    """One request, as stored. Dates and times are ISO 8601 strings."""
+
+    id: str
+    summary: str
+    actions: list[dict[str, Any]]
+    created: str
+    requested_by: str | None = None
+    status: str = ACTIVE
+    triggers: list[dict[str, Any]] = field(default_factory=list)
+    conditions: list[dict[str, Any]] = field(default_factory=list)
+    at: str | None = None
+    recurrence: dict[str, Any] | None = None
+    max_runs: int | None = 1
+    not_before: str | None = None
+    expires: str | None = None
+    cooldown: float = 0
+    paused_until: str | None = None
+    skip_next: bool = False
+    run_count: int = 0
+    last_run: str | None = None
+    last_error: str | None = None
+    next_fire: str | None = None
+    finished: str | None = None
+
+    @property
+    def scheduled(self) -> bool:
+        """Return whether time itself is what fires the request."""
+        return not self.triggers
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-compatible copy."""
+        return asdict(self)
+
+
+_FIELDS = frozenset(f.name for f in fields(Request))
+
+
+def _parsed_recurrence(request: Request) -> Recurrence | None:
+    if not request.recurrence:
+        return None
+    created = local_datetime(request.created).date()
+    return Recurrence.parse(request.recurrence, created)
+
+
+class Manager:
+    """Own every request of the integration."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        policy: Policy,
+        *,
+        max_requests: int = DEFAULT_MAX_REQUESTS,
+        grace_minutes: float = DEFAULT_GRACE_MINUTES,
+    ) -> None:
+        """Initialize the manager."""
+        self.hass = hass
+        self.policy = policy
+        self.requests: dict[str, Request] = {}
+        self._max_requests = max_requests
+        self._grace = timedelta(minutes=grace_minutes)
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._lock = asyncio.Lock()
+        self._unsubs: dict[str, list[CALLBACK_TYPE]] = {}
+        self._checkers: dict[str, Any] = {}
+        self._scripts: dict[str, script_helper.Script] = {}
+        self._recent_runs: dict[str, list[datetime]] = {}
+        self._stopped = False
+
+    # Loading and unloading
+
+    async def async_load(self) -> None:
+        """Load the stored requests."""
+        data = await self._store.async_load() or {}
+        for item in data.get("requests", []):
+            request = Request(**{k: v for k, v in item.items() if k in _FIELDS})
+            self.requests[request.id] = request
+
+    async def async_start(self) -> None:
+        """Arm every open request, once Home Assistant has started."""
+        async with self._lock:
+            if self._stopped:
+                return
+            for request in list(self.requests.values()):
+                if request.status not in OPEN_STATES:
+                    continue
+                try:
+                    await self._async_arm(request, startup=True)
+                except Exception as err:
+                    _LOGGER.exception("Cannot arm request %s", request.id)
+                    self._stop_with_error(request, str(err))
+            await self._async_save()
+
+    async def async_stop(self) -> None:
+        """Release every listener and stop the running actions."""
+        async with self._lock:
+            self._stopped = True
+            for request_id in list(self._unsubs):
+                self._disarm(request_id)
+            for request_id in list(self._scripts):
+                await self._async_stop_script(request_id)
+            await self._async_save()
+
+    async def _async_save(self) -> None:
+        await self._store.async_save(
+            {"requests": [request.as_dict() for request in self.requests.values()]}
+        )
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    # Queries
+
+    def visible(self, user_id: str | None, is_admin: bool) -> list[Request]:
+        """Return the requests a caller may see and change.
+
+        Requests made without a user, such as by voice, belong to the household.
+        """
+        return [
+            request
+            for request in self.requests.values()
+            if is_admin or request.requested_by in (None, user_id)
+        ]
+
+    def get(self, request_id: str, user_id: str | None, is_admin: bool) -> Request:
+        """Return one visible request."""
+        for request in self.visible(user_id, is_admin):
+            if request.id == request_id:
+                return request
+        raise RequestError(f"There is no request with id {request_id}")
+
+    # Validation
+
+    async def _async_prepare(
+        self, request: Request
+    ) -> tuple[list[Any], list[Any], list[Any]]:
+        """Check a request and return its triggers, conditions and actions."""
+        checker = PolicyChecker(self.hass, self.policy)
+        if request.triggers:
+            checker.check_triggers(request.triggers)
+        if request.conditions:
+            checker.check_conditions(request.conditions)
+        checker.check_actions(request.actions)
+
+        triggers: list[Any] = []
+        conditions: list[Any] = []
+        if request.triggers:
+            triggers = await trigger_helper.async_validate_trigger_config(
+                self.hass, cv.TRIGGER_SCHEMA(deepcopy(request.triggers))
+            )
+        if request.conditions:
+            conditions = await condition_helper.async_validate_conditions_config(
+                self.hass, cv.CONDITIONS_SCHEMA(deepcopy(request.conditions))
+            )
+        actions = await script_helper.async_validate_actions_config(
+            self.hass, cv.SCRIPT_SCHEMA(deepcopy(request.actions))
+        )
+        return triggers, conditions, actions
+
+    async def _async_validate_definition(self, request: Request) -> None:
+        now = dt_util.now()
+        if not request.summary.strip():
+            raise RequestError("A summary is required")
+        if not request.actions:
+            raise RequestError("At least one action is required")
+        if request.at:
+            if request.triggers or request.recurrence:
+                raise RequestError("Use 'at' alone, without triggers or recurrence")
+        elif not request.triggers and not (request.recurrence or {}).get("time"):
+            raise RequestError("Give triggers, 'at', or a recurrence with a time")
+        recurrence = _parsed_recurrence(request)
+        if recurrence and request.triggers and recurrence.times:
+            raise RequestError(
+                "With triggers the recurrence has no time: use after and before"
+            )
+        for name in ("at", "not_before", "expires"):
+            if value := getattr(request, name):
+                setattr(request, name, local_datetime(value).isoformat())
+        if request.expires and local_datetime(request.expires) <= now:
+            raise RequestError("'expires' is in the past")
+        if request.max_runs is not None and request.max_runs < 1:
+            raise RequestError("max_runs must be 1 or more")
+        if request.cooldown < 0:
+            raise RequestError("cooldown cannot be negative")
+        await self._async_prepare(request)
+
+    # Changes
+
+    async def async_create(
+        self, definition: Mapping[str, Any], user_id: str | None
+    ) -> Request:
+        """Validate, store and arm a new request."""
+        data = {
+            key: value
+            for key, value in definition.items()
+            if key in DEFINITION_KEYS and value not in (None, "", [], {})
+        }
+        if "max_runs" not in data:
+            data["max_runs"] = None if "recurrence" in data else 1
+        elif data["max_runs"] == 0:
+            data["max_runs"] = None
+        data.setdefault("actions", [])
+        data.setdefault("summary", "")
+        async with self._lock:
+            open_count = sum(r.status in OPEN_STATES for r in self.requests.values())
+            if open_count >= self._max_requests:
+                raise RequestError(
+                    f"There are already {open_count} open requests: cancel one first"
+                )
+            request = Request(
+                id=uuid4().hex[:8],
+                created=dt_util.now().isoformat(),
+                requested_by=user_id,
+                **data,
+            )
+            await self._async_validate_definition(request)
+            if request.at and local_datetime(request.at) <= dt_util.now():
+                raise RequestError("'at' is in the past")
+            self.requests[request.id] = request
+            try:
+                await self._async_arm(request)
+                if request.scheduled and request.next_fire is None:
+                    raise RequestError("This schedule never occurs")
+            except Exception:
+                self._disarm(request.id)
+                del self.requests[request.id]
+                raise
+            await self._async_save()
+            return request
+
+    async def async_update(
+        self,
+        request_id: str,
+        changes: Mapping[str, Any],
+        user_id: str | None,
+        is_admin: bool,
+    ) -> Request:
+        """Change the definition of an open request."""
+        async with self._lock:
+            old = self._open(request_id, user_id, is_admin)
+            data = old.as_dict()
+            empty = Request(id="", summary="", actions=[], created="")
+            for key, value in changes.items():
+                if key not in DEFINITION_KEYS:
+                    continue
+                if value in (None, "", [], {}):
+                    value = getattr(empty, key)
+                elif key == "max_runs" and value == 0:
+                    value = None
+                data[key] = value
+            if _SCHEDULE_KEYS & set(changes):
+                data["next_fire"] = None
+            # Actions written by a known user must not run with fewer checks.
+            data["requested_by"] = old.requested_by or user_id
+            request = Request(**data)
+            await self._async_validate_definition(request)
+            await self._async_stop_script(request_id)
+            self.requests[request_id] = request
+            try:
+                await self._async_arm(request)
+            except Exception:
+                self.requests[request_id] = old
+                await self._async_arm(old)
+                raise
+            await self._async_save()
+            return request
+
+    async def async_rename(
+        self, request_id: str, summary: str, user_id: str | None, is_admin: bool
+    ) -> None:
+        """Change the summary only, leaving the request armed."""
+        async with self._lock:
+            request = self._open(request_id, user_id, is_admin)
+            if summary.strip():
+                request.summary = summary
+                await self._async_save()
+
+    async def async_pause(
+        self, request_id: str, user_id: str | None, is_admin: bool, until: str | None
+    ) -> Request:
+        """Pause a request, for ever or until a date and time."""
+        async with self._lock:
+            request = self._open(request_id, user_id, is_admin)
+            if until:
+                moment = local_datetime(until)
+                if moment <= dt_util.now():
+                    raise RequestError("'until' is in the past")
+                until = moment.isoformat()
+            request.status = PAUSED
+            request.paused_until = until or None
+            request.next_fire = None
+            await self._async_stop_script(request_id)
+            await self._async_arm(request)
+            await self._async_save()
+            return request
+
+    async def async_resume(
+        self, request_id: str, user_id: str | None, is_admin: bool
+    ) -> Request:
+        """Resume a paused request."""
+        async with self._lock:
+            request = self._open(request_id, user_id, is_admin)
+            await self._async_resume(request)
+            await self._async_save()
+            return request
+
+    async def async_skip_next(
+        self, request_id: str, user_id: str | None, is_admin: bool
+    ) -> Request:
+        """Skip the next run of a request."""
+        async with self._lock:
+            request = self._open(request_id, user_id, is_admin)
+            request.skip_next = True
+            await self._async_save()
+            return request
+
+    async def async_cancel(
+        self, request_id: str, user_id: str | None, is_admin: bool
+    ) -> Request:
+        """Cancel a request and stop its actions."""
+        async with self._lock:
+            request = self._open(request_id, user_id, is_admin, running_ok=True)
+            await self._async_stop_script(request_id)
+            self._finish(request, CANCELLED)
+            await self._async_save()
+            return request
+
+    def _open(
+        self,
+        request_id: str,
+        user_id: str | None,
+        is_admin: bool,
+        *,
+        running_ok: bool = False,
+    ) -> Request:
+        request = self.get(request_id, user_id, is_admin)
+        running = running_ok and request_id in self._scripts
+        if request.status not in OPEN_STATES and not running:
+            raise RequestError(f"Request {request_id} is already {request.status}")
+        return request
+
+    async def _async_resume(self, request: Request) -> None:
+        request.status = ACTIVE
+        request.paused_until = None
+        request.next_fire = None
+        self._recent_runs.pop(request.id, None)
+        if request.at and local_datetime(request.at) <= dt_util.now():
+            self._expire(request)
+            return
+        await self._async_arm(request)
+
+    # Arming
+
+    def _disarm(self, request_id: str) -> None:
+        for unsub in self._unsubs.pop(request_id, []):
+            unsub()
+        if checker := self._checkers.pop(request_id, None):
+            checker.async_unload()
+
+    async def _async_arm(self, request: Request, *, startup: bool = False) -> None:
+        """Listen for whatever changes the state of an open request next."""
+        self._disarm(request.id)
+        unsubs = self._unsubs.setdefault(request.id, [])
+        now = dt_util.now()
+
+        if request.expires:
+            expires = local_datetime(request.expires)
+            if expires <= now:
+                self._expire(request)
+                return
+            unsubs.append(self._at(expires, request.id, self._async_expire_due))
+
+        if request.status == PAUSED:
+            if request.paused_until:
+                until = local_datetime(request.paused_until)
+                if until <= now:
+                    await self._async_resume(request)
+                    return
+                unsubs.append(self._at(until, request.id, self._async_resume_due))
+            return
+
+        # An armed request is checked in full only when it fires: at startup
+        # some entities may not be there yet.
+        if request.conditions:
+            conditions = await condition_helper.async_validate_conditions_config(
+                self.hass, cv.CONDITIONS_SCHEMA(deepcopy(request.conditions))
+            )
+            self._checkers[
+                request.id
+            ] = await condition_helper.async_conditions_from_config(
+                self.hass,
+                cast(list[ConfigType], conditions),
+                _LOGGER,
+                f"{DOMAIN} {request.id}",
+            )
+
+        if request.triggers:
+            await self._async_attach(request, unsubs)
+        else:
+            self._arm_schedule(request, unsubs, startup)
+
+    async def _async_attach(
+        self, request: Request, unsubs: list[CALLBACK_TYPE]
+    ) -> None:
+        triggers = await trigger_helper.async_validate_trigger_config(
+            self.hass, cv.TRIGGER_SCHEMA(deepcopy(request.triggers))
+        )
+
+        async def _triggered(
+            run_variables: dict[str, Any], context: Context | None = None
+        ) -> None:
+            await self._async_fire(request.id, run_variables)
+
+        unsub = await trigger_helper.async_initialize_triggers(
+            self.hass,
+            triggers,
+            _triggered,
+            DOMAIN,
+            f"request {request.id}",
+            _LOGGER.log,
+        )
+        if unsub is None:
+            raise RequestError("The triggers could not be set up")
+        unsubs.append(unsub)
+
+    def _arm_schedule(
+        self, request: Request, unsubs: list[CALLBACK_TYPE], startup: bool
+    ) -> None:
+        now = dt_util.now()
+        if startup and request.next_fire:
+            due = local_datetime(request.next_fire)
+            if due <= now:
+                if now - due <= self._grace:
+                    unsubs.append(
+                        self._at(
+                            now + timedelta(seconds=1),
+                            request.id,
+                            self._async_schedule_due,
+                        )
+                    )
+                    return
+                request.last_error = "missed"
+                self._notify(request, "missed")
+                request.next_fire = None
+                if request.at:
+                    self._finish(request, EXPIRED)
+                    return
+        if request.next_fire is None or local_datetime(request.next_fire) <= now:
+            request.next_fire = self._next_fire(request, now)
+        if request.next_fire is None:
+            self._finish(request, DONE if request.run_count else EXPIRED)
+            return
+        unsubs.append(
+            self._at(
+                local_datetime(request.next_fire),
+                request.id,
+                self._async_schedule_due,
+            )
+        )
+
+    def _next_fire(self, request: Request, now: datetime) -> str | None:
+        if request.at:
+            at = local_datetime(request.at)
+            return request.at if at > now else None
+        recurrence = _parsed_recurrence(request)
+        after = now
+        if request.not_before:
+            after = max(now, local_datetime(request.not_before) - timedelta(seconds=1))
+        moment = recurrence.next_time(after) if recurrence else None
+        return moment.isoformat() if moment else None
+
+    def _at(
+        self, moment: datetime, request_id: str, action: Callable[[str], Any]
+    ) -> CALLBACK_TYPE:
+        async def _due(now: datetime) -> None:
+            await action(request_id)
+
+        return async_track_point_in_time(self.hass, _due, moment)
+
+    async def _async_expire_due(self, request_id: str) -> None:
+        async with self._lock:
+            request = self.requests.get(request_id)
+            if request and request.status in OPEN_STATES:
+                self._expire(request)
+                await self._async_save()
+
+    async def _async_resume_due(self, request_id: str) -> None:
+        async with self._lock:
+            request = self.requests.get(request_id)
+            if request and request.status == PAUSED:
+                await self._async_resume(request)
+                await self._async_save()
+
+    async def _async_schedule_due(self, request_id: str) -> None:
+        await self._async_fire(request_id, {"trigger": {"platform": "schedule"}})
+
+    # Running
+
+    async def _async_fire(self, request_id: str, run_variables: dict[str, Any]) -> None:
+        async with self._lock:
+            request = self.requests.get(request_id)
+            if self._stopped or request is None or request.status != ACTIVE:
+                return
+            due = request.next_fire
+            run = await self._async_should_run(request, run_variables)
+            if request.status == ACTIVE:
+                if run is not None:
+                    request.run_count += 1
+                    request.last_run = dt_util.now().isoformat()
+                    request.last_error = None
+                    if request.max_runs and request.run_count >= request.max_runs:
+                        self._finish(request, DONE)
+                if request.status == ACTIVE and request.scheduled:
+                    self._advance(request, due)
+            await self._async_save()
+            if run is not None:
+                script = script_helper.Script(
+                    self.hass,
+                    run,
+                    f"{DOMAIN} {request.id}",
+                    DOMAIN,
+                    logger=_LOGGER,
+                )
+                self._scripts[request.id] = script
+                self.hass.async_create_background_task(
+                    self._async_run(request, script, run_variables),
+                    f"{DOMAIN} run {request.id}",
+                )
+
+    async def _async_should_run(
+        self, request: Request, run_variables: dict[str, Any]
+    ) -> list[Any] | None:
+        """Return the actions to run now, or None if this firing is ignored."""
+        now = dt_util.now()
+        if request.not_before and now < local_datetime(request.not_before):
+            return None
+        recurrence = _parsed_recurrence(request)
+        if (
+            recurrence
+            and not request.scheduled
+            and not recurrence.in_window(dt_util.as_local(now))
+        ):
+            return None
+        if request.last_run:
+            wait = timedelta(seconds=max(request.cooldown, MIN_COOLDOWN_SECONDS))
+            if now - local_datetime(request.last_run) < wait:
+                return None
+        if request.id in self._scripts:
+            _LOGGER.info("Request %s is still running, not started again", request.id)
+            return None
+        if (checker := self._checkers.get(request.id)) and not checker.async_check(
+            variables=run_variables
+        ):
+            return None
+        if request.skip_next:
+            request.skip_next = False
+            return None
+        recent = [
+            moment
+            for moment in self._recent_runs.get(request.id, [])
+            if now - moment < timedelta(hours=1)
+        ]
+        if len(recent) >= MAX_RUNS_PER_HOUR:
+            self._stop_with_error(
+                request, f"it ran {MAX_RUNS_PER_HOUR} times in an hour"
+            )
+            return None
+        try:
+            _, _, actions = await self._async_prepare(request)
+        except Exception as err:  # noqa: BLE001 - any failure stops the request
+            self._stop_with_error(request, str(err))
+            return None
+        self._recent_runs[request.id] = [*recent, now]
+        return actions
+
+    def _advance(self, request: Request, due: str | None) -> None:
+        """Arm the next occurrence of a scheduled request."""
+        now = dt_util.now()
+        if due:
+            now = max(now, local_datetime(due))
+        request.next_fire = None if request.at else self._next_fire(request, now)
+        if request.next_fire is None:
+            self._finish(request, DONE)
+            return
+        unsubs = self._unsubs.setdefault(request.id, [])
+        unsubs.append(
+            self._at(
+                local_datetime(request.next_fire),
+                request.id,
+                self._async_schedule_due,
+            )
+        )
+
+    async def _async_run(
+        self,
+        request: Request,
+        script: script_helper.Script,
+        run_variables: dict[str, Any],
+    ) -> None:
+        try:
+            await script.async_run(
+                run_variables, context=Context(user_id=request.requested_by)
+            )
+        except Exception as err:  # noqa: BLE001 - recorded on the request
+            _LOGGER.warning("Request %s failed: %s", request.id, err)
+            current = self.requests.get(request.id)
+            if current:
+                current.last_error = str(err) or type(err).__name__
+                self._notify(current, "failed", error=current.last_error)
+                await self._async_save()
+        finally:
+            if self._scripts.get(request.id) is script:
+                del self._scripts[request.id]
+            await script.async_unload()
+
+    async def _async_stop_script(self, request_id: str) -> None:
+        if script := self._scripts.pop(request_id, None):
+            await script.async_stop()
+
+    # Ending
+
+    def _expire(self, request: Request) -> None:
+        if not request.run_count:
+            self._notify(request, "expired")
+        self._finish(request, EXPIRED)
+
+    def _stop_with_error(self, request: Request, error: str) -> None:
+        request.status = PAUSED
+        request.paused_until = None
+        request.next_fire = None
+        request.last_error = error
+        self._disarm(request.id)
+        self._notify(request, "stopped", error=error)
+
+    def _finish(self, request: Request, status: str) -> None:
+        request.status = status
+        request.finished = dt_util.now().isoformat()
+        request.next_fire = None
+        request.paused_until = None
+        self._disarm(request.id)
+        self._recent_runs.pop(request.id, None)
+        finished = sorted(
+            (r for r in self.requests.values() if r.status not in OPEN_STATES),
+            key=lambda r: r.finished or "",
+        )
+        for old in finished[:-KEEP_FINISHED]:
+            del self.requests[old.id]
+
+    @callback
+    def _notify(self, request: Request, key: str, **values: str) -> None:
+        language = self.hass.config.language.split("-")[0]
+        messages = _MESSAGES.get(language, _MESSAGES["en"])
+        persistent_notification.async_create(
+            self.hass,
+            f"**{request.summary}**\n\n{messages[key].format(**values)}",
+            title="Whenever",
+            notification_id=f"{DOMAIN}_{request.id}",
+        )
