@@ -23,6 +23,7 @@ from .const import (
     CONF_EXTRA_ACTIONS,
     CONF_GRACE_MINUTES,
     CONF_MAX_REQUESTS,
+    CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
     DEFAULT_GRACE_MINUTES,
     DEFAULT_MAX_REQUESTS,
@@ -36,6 +37,9 @@ OPTIONS_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_EXCLUDED_ENTITIES, default=[]): selector.EntitySelector(
             selector.EntitySelectorConfig(multiple=True)
+        ),
+        probatio.Optional(CONF_TRUSTED_SCRIPTS, default=[]): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="script", multiple=True)
         ),
         probatio.Optional(
             CONF_ALLOW_OPENINGS, default=False

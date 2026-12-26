@@ -20,14 +20,16 @@
           "watch_any": "Osserva qualsiasi entità e usa i template",
           "extra_actions": "Azioni aggiuntive permesse",
           "max_requests": "Richieste aperte massime",
-          "grace_minutes": "Minuti di ritardo accettati"
+          "grace_minutes": "Minuti di ritardo accettati",
+          "trusted_scripts": "Script fidati"
         },
         "data_description": {
           "excluded_entities": "Le richieste non possono mai agire su queste, né su script, scene o gruppi che le contengono.",
           "allow_openings": "Spento: le richieste possono solo chiuderli o fermarli.",
           "watch_any": "Spento: trigger e condizioni leggono solo entità esposte, persone, zone e sole. Acceso: chi parla con l'agente può farsi dire qualsiasi stato.",
           "extra_actions": "Una dominio.nome per riga. I loro dati non vengono controllati: aggiungi solo ciò di cui ti fidi. Serrature e antifurto restano vietati.",
-          "grace_minutes": "Un orario perso con Home Assistant spento viene eseguito comunque entro questo ritardo."
+          "grace_minutes": "Un orario perso con Home Assistant spento viene eseguito comunque entro questo ritardo.",
+          "trusted_scripts": "Le richieste possono eseguirli anche se al loro interno fanno cose non permesse, per esempio uno script dell'aspirapolvere che regola l'antifurto. Ti fai garante di tutto quello che fanno. Devono comunque essere esposti e non esclusi."
         }
       }
     },

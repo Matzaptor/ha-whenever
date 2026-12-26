@@ -18,6 +18,7 @@ from .const import (
     CONF_EXTRA_ACTIONS,
     CONF_GRACE_MINUTES,
     CONF_MAX_REQUESTS,
+    CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
     DEFAULT_GRACE_MINUTES,
     DEFAULT_MAX_REQUESTS,
@@ -39,6 +40,7 @@ def _policy(options: dict[str, Any]) -> Policy:
     return Policy(
         excluded_entities=frozenset(options.get(CONF_EXCLUDED_ENTITIES, [])),
         extra_actions=frozenset(options.get(CONF_EXTRA_ACTIONS, [])),
+        trusted_scripts=frozenset(options.get(CONF_TRUSTED_SCRIPTS, [])),
         allow_openings=options.get(CONF_ALLOW_OPENINGS, False),
         watch_any=options.get(CONF_WATCH_ANY, False),
     )

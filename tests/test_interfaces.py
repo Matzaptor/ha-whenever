@@ -190,11 +190,16 @@ async def test_config_and_options(hass: HomeAssistant, house: None) -> None:
     assert bad["errors"] == {"extra_actions": "invalid_action"}
     done = await hass.config_entries.options.async_configure(
         flow["flow_id"],
-        {"excluded_entities": ["light.hall"], "extra_actions": ["shell_command.x"]},
+        {
+            "excluded_entities": ["light.hall"],
+            "extra_actions": ["shell_command.x"],
+            "trusted_scripts": ["script.clean"],
+        },
     )
     assert done["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.runtime_data.policy.excluded_entities == {"light.hall"}
+    assert entry.runtime_data.policy.trusted_scripts == {"script.clean"}
 
 
 async def test_diagnostics(hass: HomeAssistant, house: None) -> None:

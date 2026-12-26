@@ -20,14 +20,16 @@
           "watch_any": "Watch any entity and use templates",
           "extra_actions": "Additional allowed actions",
           "max_requests": "Maximum open requests",
-          "grace_minutes": "Minutes of delay accepted"
+          "grace_minutes": "Minutes of delay accepted",
+          "trusted_scripts": "Trusted scripts"
         },
         "data_description": {
           "excluded_entities": "Requests can never act on these, nor on scripts, scenes or groups that contain them.",
           "allow_openings": "Off: requests can only close or stop them.",
           "watch_any": "Off: triggers and conditions read only exposed entities, people, zones and the sun. On: whoever talks to the agent can be told about any state.",
           "extra_actions": "One domain.name per line. Their data is not checked: add only what you trust. Lock and alarm actions stay forbidden.",
-          "grace_minutes": "A scheduled run missed while Home Assistant was off still happens within this delay."
+          "grace_minutes": "A scheduled run missed while Home Assistant was off still happens within this delay.",
+          "trusted_scripts": "Requests may run these although what is inside them is not allowed, such as a vacuum script that adjusts your alarm. You vouch for everything they do. They must still be exposed and not excluded."
         }
       }
     },
