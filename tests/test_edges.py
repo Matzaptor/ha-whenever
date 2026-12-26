@@ -37,6 +37,9 @@ async def test_restart_with_every_state(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Finished, paused, waiting and broken requests survive a restart."""
+    # Far from 08:00, so that the daily request is not due during the test.
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to("2026-12-28 12:00:00+00:00")
     manager: Manager = entry.runtime_data
     cancelled = await manager.async_create(definition(), None)
     await manager.async_cancel(cancelled.id, None, False)
