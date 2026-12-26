@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- Trusted scripts option: scripts that requests may run although what they contain is not
+  allowed. Off by default.
+
 ## [0.1.1] - 2026-12-26
 
 ### Security

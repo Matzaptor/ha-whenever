@@ -216,6 +216,7 @@ class Policy:
 
     excluded_entities: frozenset[str] = frozenset()
     extra_actions: frozenset[str] = frozenset()
+    trusted_scripts: frozenset[str] = frozenset()
     allow_openings: bool = False
     watch_any: bool = False
 
@@ -327,6 +328,9 @@ class PolicyChecker:
             raise PolicyError(
                 f"Opening doors, gates, garages and windows is disabled ({entity_id})"
             )
+        # An administrator vouches for what a trusted script does.
+        if entity_id in self._policy.trusted_scripts:
+            return
         # Groups, scripts and scenes are only as safe as what is inside them.
         members: list[str] = []
         if domain == "script":

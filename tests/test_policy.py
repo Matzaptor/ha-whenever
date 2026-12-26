@@ -488,3 +488,58 @@ def test_script_that_cannot_be_read(hass: HomeAssistant) -> None:
     )
     hass.data["script"] = SimpleNamespace(get_entity=lambda entity_id: entity)
     PolicyChecker(hass, Policy()).check_actions([call("script.ghost")])
+
+
+async def test_trusted_script(hass: HomeAssistant) -> None:
+    """Only the trusted script itself is taken on trust."""
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "clean": {"sequence": [{"action": "script.relax_alarm"}]},
+                "relax_alarm": {
+                    "sequence": [
+                        {
+                            "action": "switch.turn_off",
+                            "target": {"entity_id": "switch.alarm"},
+                        }
+                    ]
+                },
+                "outer": {"sequence": [{"action": "script.clean"}]},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set("switch.alarm", "on")
+    for name in ("clean", "relax_alarm", "outer"):
+        expose(hass, f"script.{name}")
+    excluded = frozenset({"switch.alarm", "script.relax_alarm"})
+    with pytest.raises(PolicyError, match="excluded"):
+        PolicyChecker(hass, Policy(excluded_entities=excluded)).check_actions(
+            [call("script.clean")]
+        )
+    trusted = Policy(
+        excluded_entities=excluded, trusted_scripts=frozenset({"script.clean"})
+    )
+    checker = PolicyChecker(hass, trusted)
+    checker.check_actions([call("script.clean"), call("script.outer")])
+    refused = [
+        call("script.relax_alarm"),
+        call("switch.turn_off", "switch.alarm"),
+        call("script.clean", rooms=["switch.alarm"]),
+    ]
+    for step in refused:
+        with pytest.raises(PolicyError):
+            checker.check_actions([step])
+    for bounded in (
+        Policy(
+            excluded_entities=frozenset({"script.clean"}),
+            trusted_scripts=frozenset({"script.clean"}),
+        ),
+    ):
+        with pytest.raises(PolicyError, match="excluded"):
+            PolicyChecker(hass, bounded).check_actions([call("script.clean")])
+    expose(hass, "script.clean", False)
+    with pytest.raises(PolicyError, match="not exposed"):
+        PolicyChecker(hass, trusted).check_actions([call("script.clean")])

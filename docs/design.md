@@ -24,6 +24,10 @@ templates. So the policy lists what is accepted and refuses everything else:
 - targets are explicit entity ids, and groups, scripts and scenes are followed;
 - it runs when a request is saved and again before every run.
 
+A script that must do something otherwise refused, such as a vacuum routine that switches an
+alarm to perimeter mode, can be marked as trusted by an administrator: the request may call
+it, and its content is not followed. The data passed to it is still checked.
+
 A new action or trigger type is added to the lists only with a test of what it can reach.
 
 ## Lifecycle

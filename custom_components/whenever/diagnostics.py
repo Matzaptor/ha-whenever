@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from . import WheneverConfigEntry
-from .const import CONF_EXCLUDED_ENTITIES
+from .const import CONF_EXCLUDED_ENTITIES, CONF_TRUSTED_SCRIPTS
 
 
 async def async_get_config_entry_diagnostics(
@@ -16,8 +16,9 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return the diagnostics of the entry."""
     options = dict(entry.options)
-    if CONF_EXCLUDED_ENTITIES in options:
-        options[CONF_EXCLUDED_ENTITIES] = len(options[CONF_EXCLUDED_ENTITIES])
+    for key in (CONF_EXCLUDED_ENTITIES, CONF_TRUSTED_SCRIPTS):
+        if key in options:
+            options[key] = len(options[key])
     return {
         "options": options,
         "requests": dict(

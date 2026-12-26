@@ -17,6 +17,7 @@ CONF_EXCLUDED_ENTITIES: Final = "excluded_entities"
 CONF_EXTRA_ACTIONS: Final = "extra_actions"
 CONF_GRACE_MINUTES: Final = "grace_minutes"
 CONF_MAX_REQUESTS: Final = "max_requests"
+CONF_TRUSTED_SCRIPTS: Final = "trusted_scripts"
 CONF_WATCH_ANY: Final = "watch_any"
 
 DEFAULT_GRACE_MINUTES: Final = 15

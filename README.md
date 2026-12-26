@@ -45,7 +45,8 @@ A request is written by a language model, so it is checked against **allow lists
 - Actions reach only entities exposed to Assist, named one by one. No areas, devices or labels.
 - Actions without a target entity, such as `shell_command`, `mqtt.publish`, `homeassistant.stop`
   or firing events, are refused.
-- Locks and alarm panels can never be acted on, not even through a group, script or scene.
+- Locks and alarm panels can never be acted on, not even through a group, script or scene,
+  unless you mark that script as trusted.
 - Doors, gates, garages and windows can be closed but not opened, unless you allow it.
 - No templates, no webhook or conversation triggers.
 - Notifications carry only a title and a message; phone app commands are refused.
@@ -76,6 +77,7 @@ More in [docs/design.md](docs/design.md).
 | Option | Default | Effect |
 |---|---|---|
 | Excluded entities | none | Never acted on, also through groups, scripts and scenes |
+| Trusted scripts | none | Scripts that may run although their content is not allowed. Their content is not checked: you vouch for it |
 | Allow opening doors, gates, garages and windows | off | Lets requests open those covers |
 | Watch any entity and use templates | off | Frees triggers and conditions. Whoever talks to the agent can then learn any state |
 | Additional allowed actions | none | Extra `domain.name` actions. Their data is not checked. Never locks or alarms |
