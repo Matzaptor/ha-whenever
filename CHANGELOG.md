@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-29
+
+First stable release. It works as 0.2.2 does.
+
+### Changed
+
+- Whenever is in the default list of the Marketplace (HACS): install it by searching for it,
+  without adding a custom repository.
+
 ## [0.2.2] - 2026-12-29
 
 ### Security
