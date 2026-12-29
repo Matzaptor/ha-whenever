@@ -32,7 +32,7 @@ tools.
 | Triggers | State, numeric state, zone, time, sun, calendar, event, tag, Home Assistant start |
 | Conditions | State, numeric state, time, sun, zone, `and`, `or`, `not` |
 | One date | `at`: a local date and time |
-| Recurrence | An `rrule` (daily to yearly) with a time, or limiting the days on which triggers count; excluded dates; time windows |
+| Recurrence | An `rrule` (daily to yearly, with `INTERVAL`, `WKST`, `BYMONTH`, `BYMONTHDAY`, `BYYEARDAY`, `BYDAY`, `BYSETPOS`) with a time, or limiting the days on which triggers count; excluded dates; time windows |
 | Limits | Number of runs, cooldown, start and expiry dates |
 | Actions | Actions on exposed entities, notifications, announcements, delays, `if`, `choose`, `repeat`, `parallel`, waits |
 

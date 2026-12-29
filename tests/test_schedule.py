@@ -86,3 +86,29 @@ def test_invalid(config: dict[str, Any]) -> None:
     """Anything not understood is refused."""
     with pytest.raises(ValueError, match=r"."):
         parse(**config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"rrule": "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"},
+        {"rrule": "FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=31"},
+        {"rrule": "FREQ=MONTHLY;BYDAY=6MO"},
+        {"rrule": "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=6"},
+        # Every seven days from a Monday is never a Tuesday.
+        {"rrule": "FREQ=DAILY;INTERVAL=7;BYDAY=TU"},
+        {"rrule": "FREQ=DAILY", "start": "9999-12-31"},
+    ],
+)
+def test_never_occurs(config: dict[str, Any]) -> None:
+    """A rule without any date is refused, whatever the reason."""
+    with pytest.raises(ValueError, match="no date"):
+        parse(**config)
+
+
+def test_search_is_bounded() -> None:
+    """A search looks at a fixed number of days, however far the start is."""
+    rule = parse(rrule="FREQ=DAILY", time="08:00", start="0001-01-01")
+    assert rule.next_time(at("2026-12-28T09:00")) == at("2026-12-29T08:00")
+    gone = parse(time="08:00", start="9999-12-30")
+    assert gone.next_time(at("9999-12-30T09:00")) is None

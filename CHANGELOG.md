@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
+### Security
+
+- A recurrence could freeze the whole of Home Assistant: with `INTERVAL=0` the search for
+  the next date never ended, also after every restart, and a rule that never occurs, such as
+  30 February, stopped it for seconds. Both are now refused, and every search looks at a
+  fixed number of days. Update from any earlier version.
+
+### Changed
+
+- `BYWEEKNO` and `BYEASTER` are no longer accepted, nor a number before a day in daily and
+  weekly rules (`BYDAY=1MO`). A saved request that is no longer accepted is paused and
+  reported: create it again.
+- `BYDAY=MO,1FR` means every Monday and the first Friday, as the standard says.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

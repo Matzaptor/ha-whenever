@@ -426,6 +426,8 @@ class Manager:
         return request
 
     async def _async_resume(self, request: Request) -> None:
+        # A stored recurrence that is no longer accepted leaves the request paused.
+        _parsed_recurrence(request)
         request.status = ACTIVE
         request.paused_until = None
         request.next_fire = None
@@ -464,6 +466,10 @@ class Manager:
                     return
                 unsubs.append(self._at(until, request.id, self._async_resume_due))
             return
+
+        # Stored by an older version, it may not be accepted any more: found now,
+        # the request is paused and reported instead of failing when it fires.
+        _parsed_recurrence(request)
 
         # An armed request is checked in full only when it fires: at startup
         # some entities may not be there yet.
@@ -574,7 +580,11 @@ class Manager:
         async with self._lock:
             request = self.requests.get(request_id)
             if request and request.status == PAUSED:
-                await self._async_resume(request)
+                try:
+                    await self._async_resume(request)
+                except Exception as err:
+                    _LOGGER.exception("Cannot resume request %s", request.id)
+                    self._stop_with_error(request, str(err))
                 await self._async_save()
 
     async def _async_schedule_due(self, request_id: str) -> None:

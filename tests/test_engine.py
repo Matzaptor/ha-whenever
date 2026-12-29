@@ -203,6 +203,8 @@ async def test_recurrence_limits_triggers(
                 "time": "08:00",
             },
         },
+        # Accepted as a recurrence, but the calendar ends before its first run.
+        {"triggers": [], "recurrence": {"time": "08:00", "start": "9999-12-31"}},
         {"max_runs": -1},
     ],
 )
