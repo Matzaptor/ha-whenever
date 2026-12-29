@@ -5,7 +5,8 @@
 | File | Role |
 |---|---|
 | `policy.py` | Allow lists. Pure checks on the raw JSON of a request |
-| `schedule.py` | Recurrence rules |
+| `schedule.py` | Recurrences: times, windows, excluded dates |
+| `rrule.py` | Whether a day is part of an `rrule` |
 | `engine.py` | Storage, lifecycle, triggers, running the actions |
 | `llm.py` | Tools for the Assist API |
 | `services.py`, `todo.py` | The same operations as actions and as a list |
@@ -29,6 +30,14 @@ alarm to perimeter mode, can be marked as trusted by an administrator: the reque
 it, and its content is not followed. The data passed to it is still checked.
 
 A new action or trigger type is added to the lists only with a test of what it can reach.
+
+## Bounded work
+
+Recurrences are computed in the event loop, so no input may make them run without limit. A rule
+only answers whether one day is part of it, and a search walks at most five years of days. A
+library that looks for the next occurrence by itself cannot be stopped on a rule that never
+matches, so it is used in the tests only, as the reference. A rule with no date in that range is
+refused.
 
 ## Lifecycle
 

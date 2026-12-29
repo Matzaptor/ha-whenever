@@ -4,7 +4,8 @@ pytest-homeassistant[bluetooth]==2026.12.3
 pytest-cov==7.1.0
 mypy==2.5.0
 ruff==0.17.8
-# Type stubs for the calendar rules
+# The reference the calendar rules are compared with in the tests
+python-dateutil
 types-python-dateutil
 # The conversation libraries are installed at the versions of the tested Home
 # Assistant: see CONTRIBUTING.md.

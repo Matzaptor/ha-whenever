@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any, cast
-
-from dateutil.rrule import rrule, rrulestr
+from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-_FREQUENCIES = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
-_FORBIDDEN_PARTS = ("BYHOUR", "BYMINUTE", "BYSECOND", "COUNT", "UNTIL", "DTSTART")
-# Bounds the search, so a rule that never matches cannot hang the event loop.
-_HORIZON = timedelta(days=366 * 5)
+from .rrule import Rule
+
+# How far ahead an occurrence is searched, which bounds the work of every search.
+_HORIZON_DAYS = 366 * 5
 _KEYS = frozenset({"rrule", "time", "start", "after", "before", "except_dates"})
 
 
@@ -47,11 +45,17 @@ def local_datetime(value: str) -> datetime:
     return dt_util.as_local(dt_util.as_utc(parsed))
 
 
+def _days_from(first: date) -> Iterator[date]:
+    """Yield the days to search, stopping before the end of the calendar."""
+    end = min(first.toordinal() + _HORIZON_DAYS, date.max.toordinal())
+    return map(date.fromordinal, range(first.toordinal(), end))
+
+
 @dataclass(frozen=True, slots=True)
 class Recurrence:
     """A parsed recurrence."""
 
-    rule: str | None
+    rule: Rule | None
     start: date
     times: tuple[time, ...]
     after: time | None
@@ -69,44 +73,28 @@ class Recurrence:
         excluded = config.get("except_dates") or []
         if not isinstance(excluded, list):
             raise ValueError("except_dates must be a list")
-        rule = config.get("rrule")
-        if rule is not None:
-            rule = str(rule).strip().upper().removeprefix("RRULE:")
-            parts = dict(part.split("=", 1) for part in rule.split(";") if "=" in part)
-            if "\n" in rule or ":" in rule or parts.get("FREQ") not in _FREQUENCIES:
-                raise ValueError(f"rrule needs FREQ among {', '.join(_FREQUENCIES)}")
-            if bad := [part for part in _FORBIDDEN_PARTS if part in parts]:
-                raise ValueError(
-                    f"rrule cannot contain {bad}: use time, max_runs or expires"
-                )
+        start = _parse_date(config["start"]) if config.get("start") else today
+        rule = None
+        if (text := config.get("rrule")) is not None:
+            text = str(text).strip().upper().removeprefix("RRULE:")
+            rule = Rule.parse(text, start)
         recurrence = cls(
             rule=rule,
-            start=_parse_date(config["start"]) if config.get("start") else today,
+            start=start,
             times=tuple(sorted(_parse_time(value) for value in times)),
             after=_parse_time(config["after"]) if config.get("after") else None,
             before=_parse_time(config["before"]) if config.get("before") else None,
             except_dates=frozenset(_parse_date(value) for value in excluded),
         )
-        recurrence._build(today)  # Fails on a malformed rule.
+        if rule and not any(map(rule.matches, _days_from(max(today, start)))):
+            raise ValueError("This rrule has no date in the next 5 years")
         return recurrence
-
-    def _build(self, today: date) -> rrule | None:
-        if self.rule is None:
-            return None
-        dtstart = datetime.combine(self.start, time())
-        # A single line without DTSTART is always a plain rrule, never a set.
-        rule = cast(rrule, rrulestr(self.rule, dtstart=dtstart))
-        horizon = datetime.combine(max(today, self.start), time()) + _HORIZON
-        return rule.replace(until=horizon)
 
     def valid_day(self, day: date) -> bool:
         """Return whether the request is valid on a day."""
         if day < self.start or day in self.except_dates:
             return False
-        if (rule := self._build(day)) is None:
-            return True
-        midnight = datetime.combine(day, time())
-        return bool(rule.between(midnight, midnight, inc=True))
+        return self.rule is None or self.rule.matches(day)
 
     def in_window(self, moment: datetime) -> bool:
         """Return whether a local moment is in a valid day and time window."""
@@ -126,21 +114,11 @@ class Recurrence:
         """Return the first scheduled moment later than a local moment."""
         if not self.times:
             return None
-        first = max(after.date(), self.start)
-        rule = self._build(first)
-        day = first
-        for _ in range(_HORIZON.days):
-            if rule is not None:
-                match = rule.after(datetime.combine(day, time()), inc=True)
-                if match is None:
-                    return None
-                day = match.date()
-            if day not in self.except_dates:
-                for moment in self.times:
-                    candidate = local_datetime(
-                        datetime.combine(day, moment).isoformat()
-                    )
-                    if candidate > after:
-                        return candidate
-            day += timedelta(days=1)
+        for day in _days_from(max(after.date(), self.start)):
+            if not self.valid_day(day):
+                continue
+            for moment in self.times:
+                candidate = local_datetime(datetime.combine(day, moment).isoformat())
+                if candidate > after:
+                    return candidate
         return None

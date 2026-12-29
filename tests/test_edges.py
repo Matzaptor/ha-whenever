@@ -14,11 +14,12 @@ from custom_components.whenever.schedule import Recurrence
 from custom_components.whenever.todo import WheneverList
 from homeassistant.components.todo import TodoItem, TodoItemStatus
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
-from .conftest import async_open_door, async_setup, async_tool, definition
+from .conftest import TURN_ON, async_open_door, async_setup, async_tool, definition
 from .test_engine import advance, soon
 
 
@@ -453,14 +454,10 @@ async def test_extra_action_targets_are_checked(
         )
 
 
-def test_recurrence_without_occurrences() -> None:
-    """A rule that never matches has no next time."""
-    rule = Recurrence.parse(
-        {"rrule": "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=31", "time": "08:00"},
-        dt_util.now().date(),
-    )
-    assert rule.next_time(dt_util.now()) is None
-    assert Recurrence.parse({}, dt_util.now().date()).valid_day(dt_util.now().date())
+def test_empty_recurrence() -> None:
+    """Without any key every day is valid."""
+    today = dt_util.now().date()
+    assert Recurrence.parse({}, today).valid_day(today)
 
 
 def test_recurrence_exhausted_by_excluded_days() -> None:
@@ -468,7 +465,7 @@ def test_recurrence_exhausted_by_excluded_days() -> None:
     today = dt_util.now().date()
     excluded = [(today + timedelta(days=n)).isoformat() for n in range(3)]
     rule = Recurrence.parse({"time": "08:00", "except_dates": excluded}, today)
-    with patch("custom_components.whenever.schedule._HORIZON", timedelta(days=2)):
+    with patch("custom_components.whenever.schedule._HORIZON_DAYS", 2):
         assert rule.next_time(dt_util.now()) is None
 
 
@@ -497,3 +494,74 @@ def test_group_members_without_state(hass: HomeAssistant, house: None) -> None:
     checker.check_conditions(
         [{"condition": "and", "conditions": [{"condition": "sun", "after": "sunset"}]}]
     )
+
+
+# Accepted by 0.2.1, where the first search for its next date never returned.
+STUCK = {"rrule": "FREQ=DAILY;INTERVAL=0", "time": "08:00"}
+STUCK_WINDOW = {"rrule": "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"}
+
+
+async def test_stored_recurrence_no_longer_accepted(
+    hass: HomeAssistant, entry: MockConfigEntry, light_calls: list[ServiceCall]
+) -> None:
+    """After an update such a request is paused and reported, and can be cancelled."""
+    manager: Manager = entry.runtime_data
+    daily = await manager.async_create(
+        definition(triggers=[], recurrence={"time": "08:00"}), None
+    )
+    window = await manager.async_create(
+        definition(recurrence={"rrule": "FREQ=DAILY"}), None
+    )
+    daily.recurrence = STUCK
+    window.recurrence = STUCK_WINDOW
+    manager = await reload(hass, entry)
+    for request_id in (daily.id, window.id):
+        request = manager.requests[request_id]
+        assert request.status == "paused"
+        assert request.last_error
+        assert request.next_fire is None
+        with pytest.raises(ValueError, match="rrule"):
+            await manager.async_resume(request_id, None, False)
+        assert manager.requests[request_id].status == "paused"
+    await async_open_door(hass)
+    assert not light_calls
+    await manager.async_cancel(daily.id, None, False)
+    assert manager.requests[daily.id].status == "cancelled"
+
+
+async def test_stored_recurrence_when_a_pause_ends(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The end of a pause reports it too."""
+    manager: Manager = entry.runtime_data
+    request = await manager.async_create(
+        definition(triggers=[], recurrence={"time": "08:00"}), None
+    )
+    await manager.async_pause(request.id, None, False, soon(minutes=5))
+    request.recurrence = STUCK
+    await advance(hass, freezer, minutes=6)
+    assert request.status == "paused"
+    assert request.paused_until is None
+    assert request.last_error
+
+
+async def test_endless_rule_is_refused(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Neither the action nor the tool saves a rule that used to hang."""
+    with pytest.raises(ServiceValidationError, match="INTERVAL"):
+        await hass.services.async_call(
+            "whenever",
+            "create",
+            {"summary": "Stuck", "actions": TURN_ON, "recurrence": STUCK},
+            blocking=True,
+        )
+    result = await async_tool(
+        hass,
+        "create",
+        {"summary": "Stuck", "actions": TURN_ON, "recurrence": STUCK},
+    )
+    assert "INTERVAL" in str(result)
+    assert not entry.runtime_data.requests
