@@ -17,9 +17,8 @@ Home Assistant triggers, conditions and actions, kept across restarts.
 
 ## Installation
 
-1. In the Marketplace (HACS), add `https://github.com/Matzaptor/ha-whenever` as a custom
-   repository of type *Integration* and download **Whenever**.
-2. Restart Home Assistant.
+1. Go to **Settings > Marketplace** (HACS), search for **Whenever** and open it.
+2. Select **Install** and restart Home Assistant.
 3. **Settings > Devices & services > Add integration > Whenever**.
 
 Expose to Assist the entities that requests may use. That is all: the agent now has the
