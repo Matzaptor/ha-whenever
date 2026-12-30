@@ -13,6 +13,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
   at that moment, so "once X is so, after 12:00" also gets a time trigger.
 - The to-do list shows `not_before`, `cooldown` and `skip_next`: without them a request looked
   valid from the start, and a run about to be skipped looked due.
+- A change that would end a request at once (a past `at`, a schedule that never occurs, a
+  `max_runs` already reached) is refused instead of ending it without a word.
+- A request with `at` before `not_before` is refused: it ended without ever running.
+- A trigger that leads to nothing no longer writes the storage.
 
 ## [1.0.0] - 2026-12-29
 
