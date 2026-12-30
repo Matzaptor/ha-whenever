@@ -66,4 +66,8 @@ def describe(request: Request) -> str:
     ):
         if value := getattr(request, key):
             parts[key] = value
+    if request.cooldown:
+        parts["cooldown"] = request.cooldown
+    if request.skip_next:
+        parts["skip_next"] = True
     return str(dump(parts))

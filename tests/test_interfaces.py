@@ -138,7 +138,7 @@ async def test_list(
 ) -> None:
     """The list shows open requests; ticking or deleting one cancels it."""
     first = await manager.async_create(
-        definition(summary="One", not_before="2099-01-01T00:00"), None
+        definition(summary="One", not_before="2099-01-01T00:00", cooldown=90), None
     )
     second = await manager.async_create(definition(summary="Two"), "someone")
 
@@ -158,6 +158,11 @@ async def test_list(
         "not_before: '2099-01-01T00:00:00"
         in (items["todo.whenever"]["items"][0]["description"])
     )
+    assert "cooldown: 90" in items["todo.whenever"]["items"][0]["description"]
+    assert "skip_next" not in items["todo.whenever"]["items"][0]["description"]
+    await manager.async_skip_next(first.id, None, False)
+    items = await act("get_items", {}, return_response=True)
+    assert "skip_next: true" in items["todo.whenever"]["items"][0]["description"]
     await act("update_item", {"item": first.id, "rename": "Uno"})
     assert first.summary == "Uno"
     await act("update_item", {"item": first.id, "status": "completed"})

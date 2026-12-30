@@ -11,7 +11,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 - The model is told that a trigger fires only on a change and that conditions are checked only
   at that moment, so "once X is so, after 12:00" also gets a time trigger.
-- The to-do list shows the `not_before` of a request, which looked valid from the start.
+- The to-do list shows `not_before`, `cooldown` and `skip_next`: without them a request looked
+  valid from the start, and a run about to be skipped looked due.
 
 ## [1.0.0] - 2026-12-29
 
