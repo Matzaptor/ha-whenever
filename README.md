@@ -89,6 +89,8 @@ More in [docs/design.md](docs/design.md).
 ## Managing requests
 
 - **By talking:** "What have you got scheduled?", "Cancel the fish reminder", "Pause it until Monday".
+- **Overlaps:** a request that would run at the same moment as a saved one, on the same entity
+  or script, is not saved by the agent until you decide: combine them or keep both.
 - **To-do list** `todo.whenever`: one item per open request, with its definition. Ticking or
   deleting it cancels the request. You can rename the list.
 - **Actions:** `whenever.create`, `list`, `update`, `pause`, `resume`, `skip_next`, `cancel`.

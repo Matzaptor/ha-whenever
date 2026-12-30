@@ -279,9 +279,16 @@ class Manager:
     # Changes
 
     async def async_create(
-        self, definition: Mapping[str, Any], user_id: str | None
+        self,
+        definition: Mapping[str, Any],
+        user_id: str | None,
+        *,
+        review: Callable[[Request], None] | None = None,
     ) -> Request:
-        """Validate, store and arm a new request."""
+        """Validate, store and arm a new request.
+
+        'review' sees the valid request before it is stored, and raises to refuse it.
+        """
         data = {
             key: value
             for key, value in definition.items()
@@ -308,6 +315,8 @@ class Manager:
             await self._async_validate_definition(request)
             if request.at and local_datetime(request.at) <= dt_util.now():
                 raise RequestError("'at' is in the past")
+            if review:
+                review(request)
             self.requests[request.id] = request
             try:
                 await self._async_arm(request)
