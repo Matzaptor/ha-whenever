@@ -28,8 +28,9 @@ from homeassistant.helpers.llm import (
 from homeassistant.util import dt as dt_util
 
 from .const import ASSISTANT, CONF_EXCLUDED_ENTITIES, DOMAIN
-from .engine import DEFINITION_KEYS, OPEN_STATES
+from .engine import DEFINITION_KEYS, OPEN_STATES, Request
 from .helpers import as_response, async_is_admin, get_manager
+from .overlap import overlapping
 from .policy import ALWAYS_WATCHABLE_DOMAINS, DENIED_DOMAINS
 
 _MAX_RESULTS = 40
@@ -46,6 +47,10 @@ Triggers (any of them fires the request):
 "from" with "to" matches only a direct change, and devices pass through other states
 (a robot goes cleaning, returning, docked). To know when something finished, prefer a
 sensor that says it is running, from "on" to "off"; otherwise give only "to".
+A trigger fires on a change, not because something is already so, and conditions are
+checked only at that moment. For "once X is so, after 12:00" add
+{"trigger":"time","at":"12:00:00"} next to the change to X, with X and the time as
+conditions.
 Conditions (all must be true):
  {"condition":"state","entity_id":"input_boolean.fed","state":"off"}
  {"condition":"not","conditions":[...]}, also "and", "or"
@@ -70,6 +75,15 @@ CREATE_DESCRIPTION = (
     'with "after" and "before". '
     "max_runs defaults to 1, or unlimited with a recurrence; 0 means unlimited. "
     '"Remind me that..." needs a notification or announcement action.\n' + SYNTAX
+)
+
+_OVERLAP = (
+    "Nothing was saved: these requests run at the same moment and act on the same "
+    "thing as the new one. Tell the user and agree what to do before calling again: "
+    "combine them (one call if the action takes a list, otherwise the actions in "
+    "order, waiting for each to finish), keep both, or drop the new one. Never change "
+    "a saved request without the user's yes. To keep both, call whenever__create "
+    "again with keep_both true."
 )
 
 _DEFINITION_SCHEMA = {
@@ -143,11 +157,31 @@ async def _caller(
     return user_id, await async_is_admin(hass, user_id)
 
 
+class _OverlapError(Exception):
+    def __init__(self, requests: list[Request]) -> None:
+        super().__init__()
+        self.requests = requests
+
+
 async def _create(
     hass: HomeAssistant, args: dict[str, Any], llm_context: LLMContext
 ) -> dict[str, Any]:
-    user_id, _ = await _caller(hass, llm_context)
-    request = await get_manager(hass).async_create(args, user_id)
+    user_id, is_admin = await _caller(hass, llm_context)
+    manager = get_manager(hass)
+
+    def review(new: Request) -> None:
+        if found := overlapping(new, manager.visible(user_id, is_admin)):
+            raise _OverlapError(found)
+
+    try:
+        request = await manager.async_create(
+            args, user_id, review=None if args.get("keep_both") else review
+        )
+    except _OverlapError as overlap:
+        return {
+            "not_saved": _OVERLAP,
+            "overlapping": [as_response(other) for other in overlap.requests],
+        }
     return {"saved": as_response(request)}
 
 
@@ -300,6 +334,10 @@ TOOLS = (
             {
                 probatio.Required("summary", description=_SUMMARY): str,
                 probatio.Required("actions"): [dict],
+                probatio.Optional(
+                    "keep_both",
+                    description="Only after the user chose to keep overlapping requests",
+                ): bool,
                 **_DEFINITION_SCHEMA,
             }
         ),

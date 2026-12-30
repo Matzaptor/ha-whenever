@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -206,6 +207,20 @@ async def test_recurrence_limits_triggers(
         # Accepted as a recurrence, but the calendar ends before its first run.
         {"triggers": [], "recurrence": {"time": "08:00", "start": "9999-12-31"}},
         {"max_runs": -1},
+        # It would end at 'at' without ever running.
+        {"triggers": [], "at": "2099-01-01T09:00", "not_before": "2099-01-02T00:00"},
+        # Home Assistant swallows this error: the run would count as a success.
+        {"actions": [{"stop": "Busy", "error": True}]},
+        {
+            "actions": [
+                {
+                    "if": [
+                        {"condition": "state", "entity_id": "light.hall", "state": "on"}
+                    ],
+                    "then": [{"stop": "Busy", "error": True}],
+                }
+            ]
+        },
     ],
 )
 async def test_invalid_definitions(manager: Manager, changes: dict[str, Any]) -> None:
@@ -297,6 +312,61 @@ async def test_update(
     assert updated.requested_by == "someone"
     await async_open_door(hass)
     assert light_calls[0].data["entity_id"] == ["light.porch"]
+
+
+async def test_ignored_firing_is_not_stored(
+    hass: HomeAssistant, manager: Manager, light_calls: list[ServiceCall]
+) -> None:
+    """A firing that changes nothing does not write to disk."""
+    await manager.async_create(
+        definition(
+            conditions=[
+                {"condition": "state", "entity_id": "input_boolean.fed", "state": "on"}
+            ]
+        ),
+        None,
+    )
+    with patch.object(manager._store, "async_save") as save:
+        await async_open_door(hass)
+    assert not light_calls
+    assert not save.called
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"at": "2000-01-01T09:00"}, "'at' is in the past"),
+        (
+            {"at": None, "recurrence": {"time": "08:00", "start": "9999-12-31"}},
+            "never occurs",
+        ),
+    ],
+)
+async def test_update_cannot_end_a_request(
+    manager: Manager, changes: dict[str, Any], error: str
+) -> None:
+    """A change that would end the request at once is refused."""
+    request = await manager.async_create(
+        {"summary": "Later", "actions": TURN_ON, "at": soon(hours=8)}, None
+    )
+    with pytest.raises(RequestError, match=error):
+        await manager.async_update(request.id, changes, None, False)
+    stored = manager.requests[request.id]
+    assert (stored.status, stored.at, stored.next_fire) == (
+        "active",
+        request.at,
+        request.next_fire,
+    )
+
+
+async def test_update_cannot_lower_max_runs_below_the_runs_done(
+    hass: HomeAssistant, manager: Manager, light_calls: list[ServiceCall]
+) -> None:
+    """A limit already reached would otherwise allow one more run."""
+    request = await manager.async_create(definition(max_runs=0), None)
+    await async_open_door(hass)
+    with pytest.raises(RequestError, match="already ran"):
+        await manager.async_update(request.id, {"max_runs": 1}, None, False)
 
 
 async def test_failed_action_is_recorded(hass: HomeAssistant, manager: Manager) -> None:

@@ -282,10 +282,13 @@ def _entity_list(value: Any, what: str) -> list[str]:
 class PolicyChecker:
     """Check the triggers, conditions and actions of one request."""
 
-    def __init__(self, hass: HomeAssistant, policy: Policy) -> None:
-        """Initialize the checker."""
+    def __init__(
+        self, hass: HomeAssistant, policy: Policy, *, saving: bool = False
+    ) -> None:
+        """Initialize the checker; 'saving' adds the checks on what is written."""
         self._hass = hass
         self._policy = policy
+        self._saving = saving
         self._steps = 0
 
     # Entities
@@ -508,6 +511,10 @@ class PolicyChecker:
             {k: v for k, v in step.items() if k in ("alias", "stop", "delay")},
             "actions",
         )
+        # Home Assistant swallows it: the run would count as a success. A request
+        # already stored keeps running.
+        if kind == "stop" and self._saving and step.get("error", False) is not False:
+            raise PolicyError("'stop' cannot have 'error': nothing would report it")
         depth += 1
         match kind:
             case "action":

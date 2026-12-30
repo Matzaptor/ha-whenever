@@ -218,10 +218,10 @@ class Manager:
     # Validation
 
     async def _async_prepare(
-        self, request: Request
+        self, request: Request, *, saving: bool = False
     ) -> tuple[list[Any], list[Any], list[Any]]:
         """Check a request and return its triggers, conditions and actions."""
-        checker = PolicyChecker(self.hass, self.policy)
+        checker = PolicyChecker(self.hass, self.policy, saving=saving)
         if request.triggers:
             checker.check_triggers(request.triggers)
         if request.conditions:
@@ -264,18 +264,31 @@ class Manager:
                 setattr(request, name, local_datetime(value).isoformat())
         if request.expires and local_datetime(request.expires) <= now:
             raise RequestError("'expires' is in the past")
+        if (
+            request.at
+            and request.not_before
+            and local_datetime(request.at) < local_datetime(request.not_before)
+        ):
+            raise RequestError("'at' is before 'not_before'")
         if request.max_runs is not None and request.max_runs < 1:
             raise RequestError("max_runs must be 1 or more")
         if request.cooldown < 0:
             raise RequestError("cooldown cannot be negative")
-        await self._async_prepare(request)
+        await self._async_prepare(request, saving=True)
 
     # Changes
 
     async def async_create(
-        self, definition: Mapping[str, Any], user_id: str | None
+        self,
+        definition: Mapping[str, Any],
+        user_id: str | None,
+        *,
+        review: Callable[[Request], None] | None = None,
     ) -> Request:
-        """Validate, store and arm a new request."""
+        """Validate, store and arm a new request.
+
+        'review' sees the valid request before it is stored, and raises to refuse it.
+        """
         data = {
             key: value
             for key, value in definition.items()
@@ -302,6 +315,8 @@ class Manager:
             await self._async_validate_definition(request)
             if request.at and local_datetime(request.at) <= dt_util.now():
                 raise RequestError("'at' is in the past")
+            if review:
+                review(request)
             self.requests[request.id] = request
             try:
                 await self._async_arm(request)
@@ -340,10 +355,17 @@ class Manager:
             data["requested_by"] = old.requested_by or user_id
             request = Request(**data)
             await self._async_validate_definition(request)
+            new_at = request.at if "at" in changes else None
+            if new_at and local_datetime(new_at) <= dt_util.now():
+                raise RequestError("'at' is in the past")
+            if request.max_runs and request.run_count >= request.max_runs:
+                raise RequestError(f"It already ran {request.run_count} times")
             await self._async_stop_script(request_id)
             self.requests[request_id] = request
             try:
                 await self._async_arm(request)
+                if request.status not in OPEN_STATES:
+                    raise RequestError("This schedule never occurs")
             except Exception:
                 self.requests[request_id] = old
                 await self._async_arm(old)
@@ -598,6 +620,7 @@ class Manager:
             if self._stopped or request is None or request.status != ACTIVE:
                 return
             due = request.next_fire
+            before = request.as_dict()
             run = await self._async_should_run(request, run_variables)
             if request.status == ACTIVE:
                 if run is not None:
@@ -608,7 +631,9 @@ class Manager:
                         self._finish(request, DONE)
                 if request.status == ACTIVE and request.scheduled:
                     self._advance(request, due)
-            await self._async_save()
+            # Most ignored firings change nothing: spare the storage.
+            if request.as_dict() != before:
+                await self._async_save()
             if run is not None:
                 script = script_helper.Script(
                     self.hass,
