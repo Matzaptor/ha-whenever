@@ -17,6 +17,9 @@ Home Assistant triggers, conditions and actions, kept across restarts.
 
 ## Installation
 
+[![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Matzaptor&repository=ha-whenever&category=integration)
+
+Use the button above, or:
 1. Go to **Settings > Marketplace** (HACS), search for **Whenever** and open it.
 2. Select **Install** and restart Home Assistant.
 3. **Settings > Devices & services > Add integration > Whenever**.
