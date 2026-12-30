@@ -5,12 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### Added
 
 - When the conversation agent creates a request that would run at the same moment as a saved
   one, on the same entity or script, nothing is saved until the user decides what to do.
-
-## [1.0.1] - 2026-12-30
 
 ### Fixed
 
