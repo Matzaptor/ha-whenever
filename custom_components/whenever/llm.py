@@ -46,6 +46,10 @@ Triggers (any of them fires the request):
 "from" with "to" matches only a direct change, and devices pass through other states
 (a robot goes cleaning, returning, docked). To know when something finished, prefer a
 sensor that says it is running, from "on" to "off"; otherwise give only "to".
+A trigger fires on a change, not because something is already so, and conditions are
+checked only at that moment. For "once X is so, after 12:00" add
+{"trigger":"time","at":"12:00:00"} next to the change to X, with X and the time as
+conditions.
 Conditions (all must be true):
  {"condition":"state","entity_id":"input_boolean.fed","state":"off"}
  {"condition":"not","conditions":[...]}, also "and", "or"

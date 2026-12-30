@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-30
+
+### Fixed
+
+- The model is told that a trigger fires only on a change and that conditions are checked only
+  at that moment, so "once X is so, after 12:00" also gets a time trigger.
+
 ## [1.0.0] - 2026-12-29
 
 First stable release. It works as 0.2.2 does.
