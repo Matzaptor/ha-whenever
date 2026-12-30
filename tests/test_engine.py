@@ -209,6 +209,18 @@ async def test_recurrence_limits_triggers(
         {"max_runs": -1},
         # It would end at 'at' without ever running.
         {"triggers": [], "at": "2099-01-01T09:00", "not_before": "2099-01-02T00:00"},
+        # Home Assistant swallows this error: the run would count as a success.
+        {"actions": [{"stop": "Busy", "error": True}]},
+        {
+            "actions": [
+                {
+                    "if": [
+                        {"condition": "state", "entity_id": "light.hall", "state": "on"}
+                    ],
+                    "then": [{"stop": "Busy", "error": True}],
+                }
+            ]
+        },
     ],
 )
 async def test_invalid_definitions(manager: Manager, changes: dict[str, Any]) -> None:

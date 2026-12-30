@@ -17,6 +17,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
   `max_runs` already reached) is refused instead of ending it without a word.
 - A request with `at` before `not_before` is refused: it ended without ever running.
 - A trigger that leads to nothing no longer writes the storage.
+- `stop` with `error: true` is refused in a new or changed request: Home Assistant swallows it,
+  so the run counted as a success.
 
 ## [1.0.0] - 2026-12-29
 

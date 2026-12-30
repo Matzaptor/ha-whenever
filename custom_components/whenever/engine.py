@@ -218,10 +218,10 @@ class Manager:
     # Validation
 
     async def _async_prepare(
-        self, request: Request
+        self, request: Request, *, saving: bool = False
     ) -> tuple[list[Any], list[Any], list[Any]]:
         """Check a request and return its triggers, conditions and actions."""
-        checker = PolicyChecker(self.hass, self.policy)
+        checker = PolicyChecker(self.hass, self.policy, saving=saving)
         if request.triggers:
             checker.check_triggers(request.triggers)
         if request.conditions:
@@ -274,7 +274,7 @@ class Manager:
             raise RequestError("max_runs must be 1 or more")
         if request.cooldown < 0:
             raise RequestError("cooldown cannot be negative")
-        await self._async_prepare(request)
+        await self._async_prepare(request, saving=True)
 
     # Changes
 
