@@ -137,7 +137,9 @@ async def test_list(
     hass_admin_user: MockUser,
 ) -> None:
     """The list shows open requests; ticking or deleting one cancels it."""
-    first = await manager.async_create(definition(summary="One"), None)
+    first = await manager.async_create(
+        definition(summary="One", not_before="2099-01-01T00:00"), None
+    )
     second = await manager.async_create(definition(summary="Two"), "someone")
 
     async def act(name: str, data: dict[str, Any], **kwargs: Any) -> Any:
@@ -152,6 +154,10 @@ async def test_list(
     items = await act("get_items", {}, return_response=True)
     assert [i["summary"] for i in items["todo.whenever"]["items"]] == ["One", "Two"]
     assert "binary_sensor.door" in items["todo.whenever"]["items"][0]["description"]
+    assert (
+        "not_before: '2099-01-01T00:00:00"
+        in (items["todo.whenever"]["items"][0]["description"])
+    )
     await act("update_item", {"item": first.id, "rename": "Uno"})
     assert first.summary == "Uno"
     await act("update_item", {"item": first.id, "status": "completed"})

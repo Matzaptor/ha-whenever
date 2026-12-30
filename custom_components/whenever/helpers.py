@@ -56,7 +56,14 @@ def describe(request: Request) -> str:
         parts["if"] = request.conditions
     parts["do"] = request.actions
     parts["runs"] = f"{request.run_count} of {request.max_runs or 'no limit'}"
-    for key in ("next_fire", "expires", "paused_until", "last_run", "last_error"):
+    for key in (
+        "next_fire",
+        "not_before",
+        "expires",
+        "paused_until",
+        "last_run",
+        "last_error",
+    ):
         if value := getattr(request, key):
             parts[key] = value
     return str(dump(parts))
