@@ -37,7 +37,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.json import json_loads_object
 
 from .const import AI_ACTION, ASSISTANT, DEFAULT_AI_DAILY_LIMIT, DOMAIN
-from .policy import Policy, PolicyChecker
+from .policy import SCRIPT_ADMIN_SERVICES, Policy, PolicyChecker
 from .tools import FIND_SCHEMA, READ, WRITE, WheneverTool, find_entities
 
 _TIMEOUT = 600
@@ -246,6 +246,21 @@ class _ScriptTool(ActionTool):
         self.name = f"script__{name}"
 
 
+def _keeping_responses(
+    actions: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Ask every script called for its answer, which says what it really did."""
+    steps: list[dict[str, Any]] = []
+    names: list[str] = []
+    for index, step in enumerate(actions):
+        domain, _, service = str(step.get("action", "")).partition(".")
+        if domain == "script" and service not in SCRIPT_ADMIN_SERVICES:
+            step = {"response_variable": f"response_{index}"} | step
+            names.append(step["response_variable"])
+        steps.append(step)
+    return steps, names
+
+
 def _do_tool(hass: HomeAssistant, policy: Policy, user_id: str | None) -> Tool:
     async def _do(
         hass: HomeAssistant, args: dict[str, Any], llm_context: LLMContext
@@ -254,22 +269,29 @@ def _do_tool(hass: HomeAssistant, policy: Policy, user_id: str | None) -> Tool:
         if _calls_whenever(actions):
             raise HomeAssistantError("Requests cannot be changed from here")
         PolicyChecker(hass, policy, saving=True).check_actions(actions)
+        steps, names = _keeping_responses(actions)
         config = await script_helper.async_validate_actions_config(
-            hass, cv.SCRIPT_SCHEMA(actions)
+            hass, cv.SCRIPT_SCHEMA(steps)
         )
         script = script_helper.Script(hass, config, f"{DOMAIN} AI step", DOMAIN)
         try:
-            await script.async_run(context=Context(user_id=user_id))
+            run = await script.async_run(context=Context(user_id=user_id))
         finally:
             await script.async_unload()
-        return {"done": True}
+        variables = run.variables if run else {}
+        responses = [variables[name] for name in names if variables.get(name)]
+        if not responses:
+            return {"done": True}
+        return {"done": True, "responses": [_plain(r) for r in responses]}
 
     return WheneverTool(
         "do",
         "Run actions",
         "Run actions now, in the Home Assistant automation syntax, for example "
         '[{"action":"script.example","data":{"rooms":["kitchen"]}}]. Scripts, '
-        "entity services and notifications. No templates, areas or devices.",
+        "entity services and notifications. No templates, areas or devices. The "
+        "answers of the scripts are returned: read them, a script may have done "
+        "nothing.",
         probatio.Schema({probatio.Required("actions"): [dict]}),
         _do,
         WRITE,

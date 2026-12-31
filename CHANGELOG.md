@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+### Fixed
+
+- An AI action could not read what a script it ran answered, such as that it had not started.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added
