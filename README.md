@@ -9,6 +9,11 @@ Ask your Home Assistant conversation agent for things to happen later, by voice 
 Then list, pause, change and cancel those requests by talking. Each one is a set of
 Home Assistant triggers, conditions and actions, kept across restarts.
 
+When a sentence cannot be turned into those, a model can be asked at the moment the request
+fires:
+
+> At noon, mop the bathrooms only if this morning's vacuuming there went well.
+
 ## Requirements
 
 - Home Assistant 2026.11.0 or later.
@@ -39,6 +44,33 @@ tools.
 | Actions | Actions on exposed entities, notifications, announcements, delays, `if`, `choose`, `repeat`, `parallel`, waits |
 
 Something that happens once is the default; a recurrence repeats until cancelled.
+
+## AI steps
+
+They need an [AI Task](https://www.home-assistant.io/integrations/ai_task/) entity, from
+the integration of your model provider or a local one.
+
+| Step | Written as | What the model does |
+|---|---|---|
+| AI condition | `ai_condition: "Did the washing finish well?"` | Answers yes or no, asked only when the other conditions are true. It can only read |
+| AI action | `whenever.ai_action` with `instructions` | Decides and acts, then reports done or not done |
+
+- The model sees neither your conversation nor the system prompt of your assistant: the
+  request must say everything. The agent is told so.
+- It reads what is exposed to Assist and within the settings: states and history. To read
+  more, such as a report that a script builds, list that script under *Scripts AI steps may
+  read with*.
+- It acts with the reach of the agent, whoever wrote the request, because at that moment the
+  model is the writer. It cannot create or change requests.
+- Nobody can answer it. If it cannot do something, it says so: the request fails and you are
+  notified. What it already did stays done.
+- The last answer, or report, is kept on the request.
+
+**Cost.** Each AI step calls the model, usually more than once while it looks things up. The
+agent warns you when a trigger may fire often; with a local model, tell it in its system
+prompt that the model is free. *Maximum AI calls per day* bounds the total, and the cooldown
+of a request also spaces its questions. A normal condition, or a script that answers, costs
+nothing.
 
 ## Safety
 
@@ -111,6 +143,9 @@ More in [docs/design.md](docs/design.md).
 | Allowed entities | none: everything | Requests may name only these, plus people, zones and the sun |
 | Excluded entities | none | Never watched or acted on, also not through groups, scripts and scenes. Always wins |
 | Protections for unattended runs | on | Keeps the agent from locks, alarm panels and openings |
+| AI Task entity for AI steps | the preferred one | The model of AI conditions and actions |
+| Scripts AI steps may read with | none | Scripts the model may run to get information. You vouch that they change nothing |
+| Maximum AI calls per day | 50 | 0 means no limit |
 | Trusted scripts | none | Scripts that may run although their content is not allowed. Their content is not checked: you vouch for it |
 | Allow opening doors, gates, garages and windows | off | Lets requests open those covers |
 | Watch any entity and use templates | off | Frees triggers and conditions. Whoever talks to the agent can then learn any state, excluded ones too through templates |
@@ -152,6 +187,7 @@ data:
   the accepted delay, otherwise you get a notification.
 - A restart interrupts actions that are waiting in a delay.
 - The language model composes the request. Read what it saved, especially with small models.
+- A model can judge wrongly. Do not leave to an AI step what must not go wrong.
 
 ## Removing
 

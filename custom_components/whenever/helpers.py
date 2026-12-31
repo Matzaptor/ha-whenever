@@ -49,6 +49,8 @@ def describe(request: Request) -> str:
         parts["recurrence"] = request.recurrence
     if request.conditions:
         parts["if"] = request.conditions
+    if request.ai_condition:
+        parts["ask"] = request.ai_condition
     parts["do"] = request.actions
     parts["runs"] = f"{request.run_count} of {request.max_runs or 'no limit'}"
     for key in (
@@ -58,6 +60,8 @@ def describe(request: Request) -> str:
         "paused_until",
         "last_run",
         "last_error",
+        "last_answer",
+        "last_report",
     ):
         if value := getattr(request, key):
             parts[key] = value

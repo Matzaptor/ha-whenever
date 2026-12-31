@@ -9,6 +9,8 @@
 | `rrule.py` | Whether a day is part of an `rrule` |
 | `engine.py` | Storage, lifecycle, triggers, running the actions |
 | `llm.py` | Tools for the Assist API |
+| `ai.py` | AI conditions and actions: the tools a model gets when a request fires |
+| `tools.py` | The tool class and entity search of the two above |
 | `services.py`, `todo.py` | The same operations as actions and as a list |
 
 Triggers, conditions and actions are run by Home Assistant's own helpers, so they behave as
@@ -43,6 +45,21 @@ alarm to perimeter mode, can be marked as trusted by an administrator: the reque
 it, and its content is not followed. The data passed to it is still checked.
 
 A new action or trigger type is added to the lists only with a test of what it can reach.
+
+## AI steps
+
+They go through AI Task with an API built for the step, not through the conversation agent:
+the model gets only those tools, so the permissions are enforced by code and there is no
+tool that needs a person. It reads with the reach of the agent and acts through one `do`
+tool that runs the same checks as a request written by the agent. The price is that the
+model does not have the system prompt of the assistant: whoever writes the request puts in
+it what matters.
+
+The condition is a field of the request, not a Home Assistant condition, so that it is asked
+last. It is judged outside the lock, and the other checks are repeated afterwards. The action
+is a step among the others, so it has an order; it works only from the context of a running
+request. Both answer in a structure, so a model that would rather ask a question has to say
+it is not done. Calls are counted per day and stored.
 
 ## Bounded work
 

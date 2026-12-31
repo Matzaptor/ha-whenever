@@ -12,7 +12,11 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from .ai import AiSettings
 from .const import (
+    CONF_AI_DAILY_LIMIT,
+    CONF_AI_ENTITY,
+    CONF_AI_READER_SCRIPTS,
     CONF_ALLOW_OPENINGS,
     CONF_ALLOWED_ENTITIES,
     CONF_EXCLUDED_ENTITIES,
@@ -22,6 +26,7 @@ from .const import (
     CONF_PROTECT_UNATTENDED,
     CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
+    DEFAULT_AI_DAILY_LIMIT,
     DEFAULT_GRACE_MINUTES,
     DEFAULT_MAX_REQUESTS,
     DOMAIN,
@@ -50,6 +55,14 @@ def _policy(options: dict[str, Any]) -> Policy:
     )
 
 
+def _ai(options: dict[str, Any]) -> AiSettings:
+    return AiSettings(
+        entity_id=options.get(CONF_AI_ENTITY),
+        reader_scripts=tuple(options.get(CONF_AI_READER_SCRIPTS, [])),
+        daily_limit=int(options.get(CONF_AI_DAILY_LIMIT, DEFAULT_AI_DAILY_LIMIT)),
+    )
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the actions."""
     async_setup_services(hass)
@@ -64,6 +77,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WheneverConfigEntry) -> 
         _policy(options),
         max_requests=int(options.get(CONF_MAX_REQUESTS, DEFAULT_MAX_REQUESTS)),
         grace_minutes=options.get(CONF_GRACE_MINUTES, DEFAULT_GRACE_MINUTES),
+        ai=_ai(options),
     )
     await manager.async_load()
     entry.runtime_data = manager

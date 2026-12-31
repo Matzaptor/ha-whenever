@@ -18,6 +18,9 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_AI_DAILY_LIMIT,
+    CONF_AI_ENTITY,
+    CONF_AI_READER_SCRIPTS,
     CONF_ALLOW_OPENINGS,
     CONF_ALLOWED_ENTITIES,
     CONF_EXCLUDED_ENTITIES,
@@ -27,6 +30,7 @@ from .const import (
     CONF_PROTECT_UNATTENDED,
     CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
+    DEFAULT_AI_DAILY_LIMIT,
     DEFAULT_GRACE_MINUTES,
     DEFAULT_MAX_REQUESTS,
     DOMAIN,
@@ -68,6 +72,19 @@ OPTIONS_SCHEMA = probatio.Schema(
         ): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=0, max=1440, step=1, mode=selector.NumberSelectorMode.BOX
+            )
+        ),
+        probatio.Optional(CONF_AI_ENTITY): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="ai_task")
+        ),
+        probatio.Optional(CONF_AI_READER_SCRIPTS, default=[]): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="script", multiple=True)
+        ),
+        probatio.Optional(
+            CONF_AI_DAILY_LIMIT, default=DEFAULT_AI_DAILY_LIMIT
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0, max=10000, step=1, mode=selector.NumberSelectorMode.BOX
             )
         ),
     }
