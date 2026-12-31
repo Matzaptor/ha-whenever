@@ -475,3 +475,40 @@ async def test_a_new_question_is_asked_at_once(
     await async_open_door(hass)
     assert len(model.asked) == 2
     assert "Is it late?" in model.asked[-1]
+
+
+async def test_the_model_reads_what_a_script_answers(
+    hass: HomeAssistant, model: Model
+) -> None:
+    """A script may say it did nothing: the model has to know."""
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "busy": {
+                    "sequence": [
+                        {"variables": {"result": {"started": False}}},
+                        {"stop": "Busy", "response_variable": "result"},
+                    ]
+                },
+                "quiet": {"sequence": []},
+            }
+        },
+    )
+    expose(hass, "script.busy")
+    expose(hass, "script.quiet")
+    manager = await setup(hass)
+    seen: list[dict[str, Any]] = []
+
+    async def _act(task: ai_task.GenDataTask, chat_log: ChatLog) -> Any:
+        for name in ("script.busy", "script.quiet"):
+            result = await use(chat_log, "do", {"actions": [{"action": name}]})
+            assert not result.error, result.data
+            seen.append(result.data)
+        return {"done": False, "report": "Busy"}
+
+    model.step = _act
+    await manager.async_create(definition(actions=ai_action()), None)
+    await async_open_door(hass)
+    assert seen == [{"done": True, "responses": [{"started": False}]}, {"done": True}]

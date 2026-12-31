@@ -162,7 +162,7 @@ _GENERIC_DOMAINS = frozenset(
         "switch",
     }
 )
-_SCRIPT_ADMIN_SERVICES = frozenset({"reload", *_ON_OFF})
+SCRIPT_ADMIN_SERVICES = frozenset({"reload", *_ON_OFF})
 
 _TARGET_KEYS = frozenset(
     {"entity_id", "device_id", "area_id", "label_id", "floor_id", "target"}
@@ -435,7 +435,7 @@ class PolicyChecker:
             domain, name = action.split(".", 1)
             if domain in denied:
                 raise PolicyError(f"{entity_id} uses {action}, never allowed")
-            if domain == "script" and name not in _SCRIPT_ADMIN_SERVICES:
+            if domain == "script" and name not in SCRIPT_ADMIN_SERVICES:
                 members.append(action)
             elif action in ("scene.apply", "scene.create"):
                 entities = step.get("data", {})
@@ -705,7 +705,7 @@ class PolicyChecker:
                 if split_entity_id(entity_id)[0] not in _GENERIC_DOMAINS:
                     raise PolicyError(f"Use the action of the domain of {entity_id}")
                 self._check_target(entity_id, service)
-        elif domain == "script" and service not in _SCRIPT_ADMIN_SERVICES:
+        elif domain == "script" and service not in SCRIPT_ADMIN_SERVICES:
             # script.<name> runs that script and takes its fields as data.
             if entities:
                 raise PolicyError(f"{action} takes no target")
@@ -729,7 +729,7 @@ class PolicyChecker:
     ) -> None:
         """A user's action: any service, bounded by the entities it names."""
         domain, service = action.split(".", 1)
-        if domain == "script" and service not in _SCRIPT_ADMIN_SERVICES:
+        if domain == "script" and service not in SCRIPT_ADMIN_SERVICES:
             entities = [*entities, action]
         # The entities of a scene are keys, which _check_data does not read.
         if isinstance(states := data.get("entities"), Mapping):
