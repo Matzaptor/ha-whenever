@@ -14,9 +14,22 @@
 Triggers, conditions and actions are run by Home Assistant's own helpers, so they behave as
 in automations.
 
+## Permissions
+
+The settings give what Whenever reaches: everything, or an allow list, less the excluded
+entities. The author of a request only narrows it. `Request.author` is `agent` for the LLM
+tools and `user` for the actions, and it follows whoever last wrote: any change by the agent
+except the summary makes it `agent`, a change by a user only when it replaces the actions. A
+stored request without it counts as `agent`.
+
+A user is not held to the allow lists, as in an automation. The agent is: it writes raw
+actions, so without them it could do what it has no tool for. The protections for unattended
+runs (openings, locks, alarm panels) are a separate switch: they are stricter than what the
+agent can do live, because nobody is there when a request runs.
+
 ## Allow lists, not block lists
 
-Exposure to Assist bounds entities only. Many actions have no entity (`shell_command`,
+For the agent, exposure to Assist bounds entities only. Many actions have no entity (`shell_command`,
 `mqtt.publish`, events), and `Script.referenced_entities` does not see areas, labels or
 templates. So the policy lists what is accepted and refuses everything else:
 

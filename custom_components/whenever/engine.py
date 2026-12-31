@@ -37,7 +37,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .policy import Policy, PolicyChecker
+from .policy import Policy, PolicyChecker, async_is_admin
 from .schedule import Recurrence, local_datetime
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,6 +93,8 @@ class Request:
     actions: list[dict[str, Any]]
     created: str
     requested_by: str | None = None
+    # Who last wrote what it does: "agent" or "user". It decides what it reaches.
+    author: str = "agent"
     status: str = ACTIVE
     triggers: list[dict[str, Any]] = field(default_factory=list)
     conditions: list[dict[str, Any]] = field(default_factory=list)
@@ -221,7 +223,19 @@ class Manager:
         self, request: Request, *, saving: bool = False
     ) -> tuple[list[Any], list[Any], list[Any]]:
         """Check a request and return its triggers, conditions and actions."""
-        checker = PolicyChecker(self.hass, self.policy, saving=saving)
+        by_user = request.author == "user"
+        checker = PolicyChecker(
+            self.hass,
+            self.policy,
+            saving=saving,
+            by_user=by_user,
+            # Without a user the call comes from Home Assistant itself.
+            is_admin=by_user
+            and (
+                request.requested_by is None
+                or await async_is_admin(self.hass, request.requested_by)
+            ),
+        )
         if request.triggers:
             checker.check_triggers(request.triggers)
         if request.conditions:
@@ -283,6 +297,7 @@ class Manager:
         definition: Mapping[str, Any],
         user_id: str | None,
         *,
+        author: str = "agent",
         review: Callable[[Request], None] | None = None,
     ) -> Request:
         """Validate, store and arm a new request.
@@ -310,6 +325,7 @@ class Manager:
                 id=uuid4().hex[:8],
                 created=dt_util.now().isoformat(),
                 requested_by=user_id,
+                author=author,
                 **data,
             )
             await self._async_validate_definition(request)
@@ -335,6 +351,8 @@ class Manager:
         changes: Mapping[str, Any],
         user_id: str | None,
         is_admin: bool,
+        *,
+        author: str = "agent",
     ) -> Request:
         """Change the definition of an open request."""
         async with self._lock:
@@ -353,6 +371,12 @@ class Manager:
                 data["next_fire"] = None
             # Actions written by a known user must not run with fewer checks.
             data["requested_by"] = old.requested_by or user_id
+            # Any change by the agent brings the request within its reach, or it
+            # could reshape what it cannot write. A user takes it over only by
+            # writing the actions.
+            reshaped = set(changes) & set(DEFINITION_KEYS) - {"summary"}
+            if (author == "agent" and reshaped) or "actions" in changes:
+                data["author"] = author
             request = Request(**data)
             await self._async_validate_definition(request)
             new_at = request.at if "at" in changes else None
