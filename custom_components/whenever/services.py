@@ -75,14 +75,16 @@ async def _async_handle(call: ServiceCall) -> ServiceResponse:
             }
         if call.service == "create":
             request = await manager.async_create(
-                {k: v for k, v in data.items() if k in DEFINITION_KEYS}, user_id
+                {k: v for k, v in data.items() if k in DEFINITION_KEYS},
+                user_id,
+                author="user",
             )
         else:
             request_id = data.pop("request_id")
             match call.service:
                 case "update":
                     request = await manager.async_update(
-                        request_id, data, user_id, is_admin
+                        request_id, data, user_id, is_admin, author="user"
                     )
                 case "pause":
                     request = await manager.async_pause(

@@ -1,10 +1,13 @@
 """What a request is allowed to watch and to do.
 
-Requests are written by a language model, so they are checked against allow
-lists: anything not listed here is refused. The checks run on the raw,
-JSON-compatible configuration, before Home Assistant turns strings into
-templates, and they run again before every execution, so that revoking the
-exposure of an entity also stops the requests that already use it.
+The settings bound what every request may name: everything, or an allow list,
+less the excluded entities. Who wrote the request only narrows that. The agent
+is a language model, so it stays within what is exposed to Assist and within
+allow lists of actions; a user writes as freely as in an automation.
+
+The checks run on the raw, JSON-compatible configuration, before Home Assistant
+turns strings into templates, and they run again before every execution, so that
+revoking the exposure of an entity also stops the requests that already use it.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ASSISTANT, MAX_ACTION_STEPS, MAX_DEPTH, MAX_REPEAT
 
-# Never reachable, whatever the options say.
+# Kept from the agent while the protections for unattended runs are on.
 DENIED_DOMAINS = frozenset({"alarm_control_panel", "lock"})
 # Readable by triggers and conditions even when not exposed.
 ALWAYS_WATCHABLE_DOMAINS = frozenset({"person", "sun", "zone"})
@@ -56,6 +59,19 @@ _SELECT = frozenset(
 
 # Services that act only on the entities named in their target.
 CONTROL_SERVICES: dict[str, frozenset[str]] = {
+    # Locks and alarm panels only without the protections, see DENIED_DOMAINS.
+    "alarm_control_panel": frozenset(
+        {
+            "alarm_arm_away",
+            "alarm_arm_custom_bypass",
+            "alarm_arm_home",
+            "alarm_arm_night",
+            "alarm_arm_vacation",
+            "alarm_disarm",
+            "alarm_trigger",
+        }
+    ),
+    "lock": frozenset({"lock", "open", "unlock"}),
     "button": frozenset({"press"}),
     "climate": _ON_OFF
     | {
@@ -214,11 +230,32 @@ class PolicyError(HomeAssistantError):
 class Policy:
     """The options that bound what requests may do."""
 
+    # Empty means everything.
+    allowed_entities: frozenset[str] = frozenset()
     excluded_entities: frozenset[str] = frozenset()
+    protect_unattended: bool = True
     extra_actions: frozenset[str] = frozenset()
     trusted_scripts: frozenset[str] = frozenset()
     allow_openings: bool = False
     watch_any: bool = False
+
+    def reaches(self, entity_id: str) -> bool:
+        """Return whether a request may name an entity, whoever writes it."""
+        if entity_id in self.excluded_entities:
+            return False
+        return (
+            not self.allowed_entities
+            or entity_id in self.allowed_entities
+            or split_entity_id(entity_id)[0] in ALWAYS_WATCHABLE_DOMAINS
+        )
+
+
+async def async_is_admin(hass: HomeAssistant, user_id: str | None) -> bool:
+    """Return whether a user is an administrator."""
+    if user_id is None:
+        return False
+    user = await hass.auth.async_get_user(user_id)
+    return user is not None and user.is_admin
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -283,12 +320,26 @@ class PolicyChecker:
     """Check the triggers, conditions and actions of one request."""
 
     def __init__(
-        self, hass: HomeAssistant, policy: Policy, *, saving: bool = False
+        self,
+        hass: HomeAssistant,
+        policy: Policy,
+        *,
+        saving: bool = False,
+        by_user: bool = False,
+        is_admin: bool = False,
     ) -> None:
-        """Initialize the checker; 'saving' adds the checks on what is written."""
+        """Check a request, written by the agent unless 'by_user'.
+
+        'saving' adds the checks on what is written.
+        """
         self._hass = hass
         self._policy = policy
         self._saving = saving
+        self._by_user = by_user
+        # Choosing any trigger takes an administrator, as writing automations does.
+        self._any_kind = by_user and is_admin
+        # The rules stricter than what the assistant can do live.
+        self._protected = not by_user and policy.protect_unattended
         self._steps = 0
 
     # Entities
@@ -304,8 +355,18 @@ class PolicyChecker:
             )
 
     def _exposed(self, entity_id: str) -> None:
+        if self._by_user:
+            return
         if not async_should_expose(self._hass, ASSISTANT, entity_id):
             raise PolicyError(f"Entity {entity_id} is not exposed to the assistant")
+
+    def _reachable(self, entity_id: str) -> None:
+        if entity_id in self._policy.excluded_entities:
+            raise PolicyError(f"Entity {entity_id} is excluded by the settings")
+        if not self._policy.reaches(entity_id):
+            raise PolicyError(
+                f"Entity {entity_id} is not among those the settings allow"
+            )
 
     def _check_controllable(
         self, entity_id: str, service: str, seen: set[str] | None = None
@@ -316,13 +377,15 @@ class PolicyChecker:
             return
         seen.add(entity_id)
         domain = split_entity_id(entity_id)[0]
-        if domain in DENIED_DOMAINS:
+        if self._protected and domain in DENIED_DOMAINS:
             raise PolicyError(f"Requests can never act on {domain} entities")
+        # What is inside a script or group only has to avoid the excluded ones.
         if entity_id in self._policy.excluded_entities:
             raise PolicyError(f"Entity {entity_id} is excluded by the settings")
         state = self._hass.states.get(entity_id)
         if (
             domain == "cover"
+            and self._protected
             and not self._policy.allow_openings
             and service in _OPENING_SERVICES
             and state is not None
@@ -363,13 +426,14 @@ class PolicyChecker:
             return []
         members: list[str] = []
         for step in _mappings(script.sequence):
-            if "device_id" in step and step.get("domain") in DENIED_DOMAINS:
+            denied = DENIED_DOMAINS if self._protected else frozenset[str]()
+            if "device_id" in step and step.get("domain") in denied:
                 raise PolicyError(f"{entity_id} acts on a {step['domain']} device")
             action = step.get("action")
             if not isinstance(action, str) or "." not in action:
                 continue
             domain, name = action.split(".", 1)
-            if domain in DENIED_DOMAINS:
+            if domain in denied:
                 raise PolicyError(f"{entity_id} uses {action}, never allowed")
             if domain == "script" and name not in _SCRIPT_ADMIN_SERVICES:
                 members.append(action)
@@ -382,6 +446,7 @@ class PolicyChecker:
     def _check_target(self, entity_id: str, service: str) -> None:
         self._exists(entity_id)
         self._exposed(entity_id)
+        self._reachable(entity_id)
         self._check_controllable(entity_id, service)
 
     def _check_watched(self, config: Any) -> None:
@@ -391,6 +456,7 @@ class PolicyChecker:
                 if key in ("entity_id", "zone") and value is not None:
                     for entity_id in _entity_list(value, str(key)):
                         self._exists(entity_id)
+                        self._reachable(entity_id)
                 else:
                     self._check_watched(value)
         elif isinstance(config, list):
@@ -410,9 +476,9 @@ class PolicyChecker:
                     and registry.async_get(candidate) is None
                 ):
                     continue
-                if split_entity_id(candidate)[0] in ALWAYS_WATCHABLE_DOMAINS:
-                    continue
-                self._exposed(candidate)
+                self._reachable(candidate)
+                if split_entity_id(candidate)[0] not in ALWAYS_WATCHABLE_DOMAINS:
+                    self._exposed(candidate)
 
     def _check_new_style_target(self, config: Mapping[str, Any], what: str) -> None:
         target = config.get("target")
@@ -430,15 +496,15 @@ class PolicyChecker:
                 raise PolicyError("Each trigger needs a 'trigger' key with its type")
             if "platform" in trigger or "triggers" in trigger:
                 raise PolicyError("Use only the 'trigger' key to give the type")
-            if kind in _DENIED_TRIGGERS:
+            if kind in _DENIED_TRIGGERS and not self._any_kind:
                 raise PolicyError(f"The {kind} trigger is not allowed")
             if not self._policy.watch_any:
                 _reject_templates(trigger, "triggers")
                 if "." in kind:
                     self._check_new_style_target(trigger, kind)
-                elif kind not in _RESTRICTED_TRIGGERS:
+                elif kind not in _RESTRICTED_TRIGGERS and not self._any_kind:
                     raise PolicyError(f"The {kind} trigger is disabled by the settings")
-                if kind == "event":
+                if kind == "event" and not self._any_kind:
                     events = trigger.get("event_type")
                     events = events if isinstance(events, list) else [events]
                     if any(
@@ -467,7 +533,7 @@ class PolicyChecker:
                 _reject_templates(condition, "conditions")
                 if "." in kind:
                     self._check_new_style_target(condition, kind)
-                elif kind not in _RESTRICTED_CONDITIONS:
+                elif kind not in _RESTRICTED_CONDITIONS and not self._any_kind:
                     raise PolicyError(
                         f"The {kind} condition is disabled by the settings"
                     )
@@ -603,11 +669,13 @@ class PolicyChecker:
         entities = _entity_list(target["entity_id"], action) if target else list[str]()
         domain, service = action.split(".", 1)
 
-        if domain in DENIED_DOMAINS:
+        if self._protected and domain in DENIED_DOMAINS:
             raise PolicyError(f"Requests can never use {domain} actions")
         if not _is_message(domain, action):
             self._check_data(data)
-        if action in self._policy.extra_actions:
+        if self._by_user:
+            self._check_any_call(action, entities, data)
+        elif action in self._policy.extra_actions:
             for entity_id in entities:
                 self._check_target(entity_id, service)
         elif domain == "notify":
@@ -645,14 +713,35 @@ class PolicyChecker:
         else:
             raise PolicyError(f"The action {action} is not allowed")
 
+    def _check_any_call(
+        self, action: str, entities: list[str], data: Mapping[str, Any]
+    ) -> None:
+        """A user's action: any service, bounded by the entities it names."""
+        domain, service = action.split(".", 1)
+        if domain == "script" and service not in _SCRIPT_ADMIN_SERVICES:
+            entities = [*entities, action]
+        # The entities of a scene are keys, which _check_data does not read.
+        if isinstance(states := data.get("entities"), Mapping):
+            entities = [*entities, *map(str, states)]
+        for entity_id in entities:
+            self._check_target(entity_id, service)
+
     def _check_data(self, data: Mapping[str, Any]) -> None:
         """Refuse to hand a script or service something it must not touch."""
         for text in _strings(data):
             for part in text.split(","):
                 candidate = part.strip().lower()
-                if valid_entity_id(candidate) and (
-                    split_entity_id(candidate)[0] in DENIED_DOMAINS
+                if not valid_entity_id(candidate):
+                    continue
+                denied = split_entity_id(candidate)[0] in DENIED_DOMAINS
+                # Under an allow list, only what is an entity can be outside it.
+                unlisted = self._hass.states.get(
+                    candidate
+                ) is not None and not self._policy.reaches(candidate)
+                if (
+                    (self._protected and denied)
                     or candidate in self._policy.excluded_entities
+                    or unlisted
                 ):
                     raise PolicyError(f"{candidate} cannot be passed to an action")
 
@@ -664,8 +753,7 @@ class PolicyChecker:
             if split_entity_id(entity_id)[0] != domain:
                 raise PolicyError(f"{action} cannot target {entity_id}")
             self._exists(entity_id)
-            if entity_id in self._policy.excluded_entities:
-                raise PolicyError(f"Entity {entity_id} is excluded by the settings")
+            self._reachable(entity_id)
 
     def _check_notify(
         self, service: str, entities: list[str], data: Mapping[str, Any]

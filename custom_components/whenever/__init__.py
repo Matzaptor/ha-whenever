@@ -14,10 +14,12 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_ALLOW_OPENINGS,
+    CONF_ALLOWED_ENTITIES,
     CONF_EXCLUDED_ENTITIES,
     CONF_EXTRA_ACTIONS,
     CONF_GRACE_MINUTES,
     CONF_MAX_REQUESTS,
+    CONF_PROTECT_UNATTENDED,
     CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
     DEFAULT_GRACE_MINUTES,
@@ -38,6 +40,8 @@ type WheneverConfigEntry = ConfigEntry[Manager]
 
 def _policy(options: dict[str, Any]) -> Policy:
     return Policy(
+        allowed_entities=frozenset(options.get(CONF_ALLOWED_ENTITIES, [])),
+        protect_unattended=options.get(CONF_PROTECT_UNATTENDED, True),
         excluded_entities=frozenset(options.get(CONF_EXCLUDED_ENTITIES, [])),
         extra_actions=frozenset(options.get(CONF_EXTRA_ACTIONS, [])),
         trusted_scripts=frozenset(options.get(CONF_TRUSTED_SCRIPTS, [])),

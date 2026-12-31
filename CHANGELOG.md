@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
+### Added
+
+- *Allowed entities*: an optional allow list of what requests may name.
+- *Protections for unattended runs*: switch it off to let the agent schedule whatever it can do
+  now, locks, alarm panels and openings included.
+
+### Changed
+
+- A request written with `whenever.create` is no longer held to the rules of the agent: it
+  reaches what the user can, as an automation does. Requests already stored keep those rules.
+- *Excluded entities* are hidden from triggers and conditions too, not only from actions. A
+  stored request that watches one is paused when it next fires.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

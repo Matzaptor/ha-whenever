@@ -12,11 +12,13 @@ STORAGE_VERSION: Final = 1
 # The assistant whose entity exposure bounds what a request may touch.
 ASSISTANT: Final = "conversation"
 
+CONF_ALLOWED_ENTITIES: Final = "allowed_entities"
 CONF_ALLOW_OPENINGS: Final = "allow_openings"
 CONF_EXCLUDED_ENTITIES: Final = "excluded_entities"
 CONF_EXTRA_ACTIONS: Final = "extra_actions"
 CONF_GRACE_MINUTES: Final = "grace_minutes"
 CONF_MAX_REQUESTS: Final = "max_requests"
+CONF_PROTECT_UNATTENDED: Final = "protect_unattended"
 CONF_TRUSTED_SCRIPTS: Final = "trusted_scripts"
 CONF_WATCH_ANY: Final = "watch_any"
 

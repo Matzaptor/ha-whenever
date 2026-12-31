@@ -10,6 +10,9 @@ from homeassistant.util.yaml import dump
 
 from .const import DOMAIN
 from .engine import Manager, Request, RequestError
+from .policy import async_is_admin
+
+__all__ = ["as_response", "async_is_admin", "describe", "get_manager"]
 
 
 def get_manager(hass: HomeAssistant) -> Manager:
@@ -19,14 +22,6 @@ def get_manager(hass: HomeAssistant) -> Manager:
             manager: Manager = entry.runtime_data
             return manager
     raise RequestError("Whenever is not set up")
-
-
-async def async_is_admin(hass: HomeAssistant, user_id: str | None) -> bool:
-    """Return whether a user is an administrator."""
-    if user_id is None:
-        return False
-    user = await hass.auth.async_get_user(user_id)
-    return user is not None and user.is_admin
 
 
 def as_response(request: Request) -> dict[str, Any]:

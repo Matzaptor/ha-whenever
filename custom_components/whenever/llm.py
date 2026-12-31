@@ -27,7 +27,7 @@ from homeassistant.helpers.llm import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import ASSISTANT, CONF_EXCLUDED_ENTITIES, DOMAIN
+from .const import ASSISTANT, DOMAIN
 from .engine import DEFINITION_KEYS, OPEN_STATES, Request
 from .helpers import as_response, async_is_admin, get_manager
 from .overlap import overlapping
@@ -241,9 +241,7 @@ async def _find(
     user_id, _ = await _caller(hass, llm_context)
     words = str(args.get("query", "")).casefold().split()
     domain = args.get("domain")
-    excluded: list[str] = []
-    for entry_ in hass.config_entries.async_entries(DOMAIN):
-        excluded = entry_.options.get(CONF_EXCLUDED_ENTITIES, [])
+    policy = get_manager(hass).policy
     entities = er.async_get(hass)
     devices = dr.async_get(hass)
     areas = ar.async_get(hass)
@@ -292,7 +290,7 @@ async def _find(
             item["state"] = state.state
             if device_class := state.attributes.get("device_class"):
                 item["device_class"] = device_class
-        if entity_id in excluded:
+        if not policy.reaches(entity_id):
             item["excluded"] = True
         found.append((-score, entity_id, item))
     found.sort(key=lambda match: match[:2])

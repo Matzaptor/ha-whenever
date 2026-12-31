@@ -19,10 +19,12 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_ALLOW_OPENINGS,
+    CONF_ALLOWED_ENTITIES,
     CONF_EXCLUDED_ENTITIES,
     CONF_EXTRA_ACTIONS,
     CONF_GRACE_MINUTES,
     CONF_MAX_REQUESTS,
+    CONF_PROTECT_UNATTENDED,
     CONF_TRUSTED_SCRIPTS,
     CONF_WATCH_ANY,
     DEFAULT_GRACE_MINUTES,
@@ -35,12 +37,18 @@ _ACTION = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 OPTIONS_SCHEMA = probatio.Schema(
     {
+        probatio.Optional(CONF_ALLOWED_ENTITIES, default=[]): selector.EntitySelector(
+            selector.EntitySelectorConfig(multiple=True)
+        ),
         probatio.Optional(CONF_EXCLUDED_ENTITIES, default=[]): selector.EntitySelector(
             selector.EntitySelectorConfig(multiple=True)
         ),
         probatio.Optional(CONF_TRUSTED_SCRIPTS, default=[]): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="script", multiple=True)
         ),
+        probatio.Optional(
+            CONF_PROTECT_UNATTENDED, default=True
+        ): selector.BooleanSelector(),
         probatio.Optional(
             CONF_ALLOW_OPENINGS, default=False
         ): selector.BooleanSelector(),
