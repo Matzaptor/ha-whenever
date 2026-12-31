@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), version
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-31
+
+### Added
+
+- AI condition (`ai_condition`): a question in plain words that a model answers when the
+  request fires, after the other conditions.
+- AI action (`whenever.ai_action`): a step carried out by a model, which reports whether it
+  could.
+- Options for them: the AI Task entity, scripts the model may read with and a maximum number
+  of calls per day.
+
+### Changed
+
+- The entity search no longer shows the state of excluded entities.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

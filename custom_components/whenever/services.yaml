@@ -14,6 +14,10 @@ create:
       required: true
       selector:
         object:
+    ai_condition:
+      selector:
+        text:
+          multiline: true
     at:
       selector:
         text:
@@ -54,6 +58,10 @@ update:
     actions:
       selector:
         object:
+    ai_condition:
+      selector:
+        text:
+          multiline: true
     at:
       selector:
         text:
@@ -108,3 +116,10 @@ cancel:
       required: true
       selector:
         text:
+ai_action:
+  fields:
+    instructions:
+      required: true
+      selector:
+        text:
+          multiline: true

@@ -2,38 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-import json
-from typing import Any, override
+from typing import Any
 
 import probatio
 
-from homeassistant.components.homeassistant import async_should_expose
 from homeassistant.components.llm import LLMTools
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import (
-    area_registry as ar,
-    device_registry as dr,
-    entity_registry as er,
-)
-from homeassistant.helpers.llm import (
-    LLM_API_ASSIST,
-    LLMContext,
-    Tool,
-    ToolAnnotations,
-    ToolInput,
-    ToolResult,
-)
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext
 from homeassistant.util import dt as dt_util
 
-from .const import ASSISTANT, DOMAIN
+from .const import DOMAIN
 from .engine import DEFINITION_KEYS, OPEN_STATES, Request
 from .helpers import as_response, async_is_admin, get_manager
 from .overlap import overlapping
-from .policy import ALWAYS_WATCHABLE_DOMAINS, DENIED_DOMAINS
-
-_MAX_RESULTS = 40
+from .tools import FIND_SCHEMA, READ, WRITE, WheneverTool, find_entities
 
 SYNTAX = """\
 triggers, conditions and actions use the Home Assistant automation syntax, as JSON.
@@ -60,7 +43,13 @@ Actions (in order):
  {"action":"notify.mobile_app_phone","data":{"message":"..."}}
  {"action":"assist_satellite.announce","target":{"entity_id":"assist_satellite.kitchen"},"data":{"message":"..."}}
  {"delay":{"minutes":5}}, plus if/then/else, choose, repeat, wait_for_trigger
-No templates, no areas or devices as targets: list each entity_id."""
+No templates, no areas or devices as targets: list each entity_id.
+AI steps, only for what the above cannot express; each run costs a model call:
+ "ai_condition": a question in plain words, asked when the other conditions are true
+ {"action":"whenever.ai_action","data":{"instructions":"..."}} to decide what to do
+The model that runs them sees neither this conversation nor the user: write all it
+needs, with the entity_id values. Before saving one on a trigger that fires often,
+tell the user that each check costs, unless your instructions say the model is free."""
 
 CREATE_DESCRIPTION = (
     "Save a request to do something later: when an event happens, at a date or "
@@ -89,6 +78,7 @@ _OVERLAP = (
 _DEFINITION_SCHEMA = {
     probatio.Optional("triggers"): [dict],
     probatio.Optional("conditions"): [dict],
+    probatio.Optional("ai_condition", description="Question asked to a model"): str,
     probatio.Optional("at", description="Local YYYY-MM-DDTHH:MM"): str,
     probatio.Optional("recurrence"): dict,
     probatio.Optional("max_runs"): int,
@@ -98,56 +88,6 @@ _DEFINITION_SCHEMA = {
 }
 _SUMMARY = "What the request does, in the user's language"
 _STRUCTURED = ("triggers", "conditions", "actions", "recurrence")
-
-
-def _decode(args: dict[str, Any]) -> dict[str, Any]:
-    """Accept the shapes small models often send instead of the right ones."""
-    result = dict(args)
-    for key in _STRUCTURED:
-        value = result.get(key)
-        if isinstance(value, str) and value.lstrip().startswith(("[", "{")):
-            try:
-                value = json.loads(value)
-            except json.JSONDecodeError as err:
-                raise ValueError(f"'{key}' is not valid JSON: {err}") from err
-        if key != "recurrence" and isinstance(value, dict):
-            value = [value]
-        if value is not None:
-            result[key] = value
-    return result
-
-
-class _WheneverTool(Tool):
-    integration = DOMAIN
-
-    def __init__(
-        self,
-        name: str,
-        title: str,
-        description: str,
-        parameters: probatio.Schema,
-        run: Callable[
-            [HomeAssistant, dict[str, Any], LLMContext], Awaitable[dict[str, Any]]
-        ],
-        annotations: ToolAnnotations,
-    ) -> None:
-        self.name = f"{DOMAIN}__{name}"
-        self.title = title
-        self.description = description
-        self.parameters = parameters
-        self.annotations = annotations
-        self._run = run
-
-    @override
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
-    ) -> ToolResult:
-        """Run the tool, returning errors so that the model can correct them."""
-        try:
-            args = self.parameters(_decode(tool_input.tool_args))
-            return ToolResult(data=await self._run(hass, args, llm_context))
-        except (HomeAssistantError, ValueError, probatio.Invalid) as err:
-            return ToolResult(data={"error": str(err)}, error=True)
 
 
 async def _caller(
@@ -229,103 +169,25 @@ async def _manage(
     return {"request": as_response(request)}
 
 
-def _aliases(hass: HomeAssistant, entry: er.RegistryEntry | None) -> list[str]:
-    if entry is None:
-        return []
-    return [alias for alias in entry.aliases if isinstance(alias, str)]
-
-
 async def _find(
     hass: HomeAssistant, args: dict[str, Any], llm_context: LLMContext
 ) -> dict[str, Any]:
     user_id, _ = await _caller(hass, llm_context)
-    words = str(args.get("query", "")).casefold().split()
-    domain = args.get("domain")
-    policy = get_manager(hass).policy
-    entities = er.async_get(hass)
-    devices = dr.async_get(hass)
-    areas = ar.async_get(hass)
-    found: list[tuple[int, str, dict[str, Any]]] = []
-    requester: str | None = None
-    for state in hass.states.async_all():
-        entity_id = state.entity_id
-        if user_id and state.domain == "person":
-            requester = (
-                entity_id if state.attributes.get("user_id") == user_id else requester
-            )
-        if state.domain in DENIED_DOMAINS and not async_should_expose(
-            hass, ASSISTANT, entity_id
-        ):
-            continue
-        exposed = async_should_expose(hass, ASSISTANT, entity_id)
-        # Speakers only receive messages, so they need no exposure.
-        listed = exposed or state.domain in (
-            *ALWAYS_WATCHABLE_DOMAINS,
-            "assist_satellite",
-            "notify",
-        )
-        if not listed or (domain and state.domain != domain):
-            continue
-        registry_entry = entities.async_get(entity_id)
-        area_id = None
-        if registry_entry:
-            area_id = registry_entry.area_id
-            if not area_id and registry_entry.device_id:
-                device = devices.async_get(registry_entry.device_id)
-                area_id = device.area_id if device else None
-        area = areas.async_get_area(area_id) if area_id else None
-        names = [state.name, *_aliases(hass, registry_entry)]
-        text = " ".join(
-            [entity_id, *names, area.name if area else "", state.domain]
-        ).casefold()
-        score = sum(word in text for word in words)
-        if words and not score:
-            continue
-        item: dict[str, Any] = {"entity_id": entity_id, "name": state.name}
-        if len(names) > 1:
-            item["aliases"] = names[1:]
-        if area:
-            item["area"] = area.name
-        if exposed:
-            item["state"] = state.state
-            if device_class := state.attributes.get("device_class"):
-                item["device_class"] = device_class
-        if not policy.reaches(entity_id):
-            item["excluded"] = True
-        found.append((-score, entity_id, item))
-    found.sort(key=lambda match: match[:2])
-    result: dict[str, Any] = {
-        "entities": [item for _, _, item in found[:_MAX_RESULTS]],
-        "notify_actions": sorted(
-            f"notify.{name}"
-            for name in hass.services.async_services_for_domain("notify")
-            if name != "send_message"
-        ),
-    }
-    if len(found) > _MAX_RESULTS:
-        result["more"] = f"{len(found) - _MAX_RESULTS} more: narrow the search"
-    if requester:
-        result["person_of_the_user"] = requester
-    return result
+    return find_entities(hass, get_manager(hass).policy, args, user_id)
 
-
-_READ = ToolAnnotations(read_only=True, open_world=False)
-_WRITE = ToolAnnotations(open_world=False)
 
 TOOLS = (
-    _WheneverTool(
-        "find_entities",
+    WheneverTool(
+        f"{DOMAIN}__find_entities",
         "Find entities",
         "Get the entity_id values, people, zones and notification actions to use "
         "in a request. Search by words from the name or area, or by domain.",
-        probatio.Schema(
-            {probatio.Optional("query"): str, probatio.Optional("domain"): str}
-        ),
+        FIND_SCHEMA,
         _find,
-        _READ,
+        READ,
     ),
-    _WheneverTool(
-        "create",
+    WheneverTool(
+        f"{DOMAIN}__create",
         "Create request",
         CREATE_DESCRIPTION,
         probatio.Schema(
@@ -340,10 +202,10 @@ TOOLS = (
             }
         ),
         _create,
-        _WRITE,
+        WRITE,
     ),
-    _WheneverTool(
-        "update",
+    WheneverTool(
+        f"{DOMAIN}__update",
         "Change request",
         "Change a saved request. Give only the fields to replace, with the same "
         "syntax as whenever__create; an empty value removes the field.",
@@ -356,18 +218,18 @@ TOOLS = (
             }
         ),
         _update,
-        _WRITE,
+        WRITE,
     ),
-    _WheneverTool(
-        "list",
+    WheneverTool(
+        f"{DOMAIN}__list",
         "List requests",
         "List the saved requests with their ids, state and definition.",
         probatio.Schema({probatio.Optional("include_finished"): bool}),
         _list,
-        _READ,
+        READ,
     ),
-    _WheneverTool(
-        "manage",
+    WheneverTool(
+        f"{DOMAIN}__manage",
         "Pause, resume or cancel",
         "Pause (optionally until a local date and time), resume, skip the next "
         "run of, or cancel a saved request. Get the id from whenever__list.",
@@ -381,7 +243,7 @@ TOOLS = (
             }
         ),
         _manage,
-        _WRITE,
+        WRITE,
     ),
 )
 

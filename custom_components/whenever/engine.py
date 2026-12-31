@@ -26,6 +26,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
+from .ai import AiSettings, async_run_step, uses_ai_action
 from .const import (
     DEFAULT_GRACE_MINUTES,
     DEFAULT_MAX_REQUESTS,
@@ -55,6 +56,7 @@ DEFINITION_KEYS = (
     "triggers",
     "conditions",
     "actions",
+    "ai_condition",
     "at",
     "recurrence",
     "max_runs",
@@ -70,12 +72,14 @@ _MESSAGES = {
         "missed": "A scheduled run was missed while Home Assistant was not running.",
         "failed": "The request failed: {error}",
         "stopped": "The request was paused: {error}",
+        "ai_limit": "The daily limit of AI calls is reached: AI steps wait for tomorrow.",
     },
     "it": {
         "expired": "La richiesta è scaduta senza essere mai scattata.",
         "missed": "Un'esecuzione programmata è stata persa mentre Home Assistant non era attivo.",
         "failed": "La richiesta non è riuscita: {error}",
         "stopped": "La richiesta è stata sospesa: {error}",
+        "ai_limit": "Raggiunto il limite giornaliero di chiamate AI: i passi AI aspettano domani.",
     },
 }
 
@@ -111,6 +115,10 @@ class Request:
     last_error: str | None = None
     next_fire: str | None = None
     finished: str | None = None
+    ai_condition: str | None = None
+    # What the model last said, for whoever wonders why it did or did not run.
+    last_answer: dict[str, Any] | None = None
+    last_report: str | None = None
 
     @property
     def scheduled(self) -> bool:
@@ -142,10 +150,17 @@ class Manager:
         *,
         max_requests: int = DEFAULT_MAX_REQUESTS,
         grace_minutes: float = DEFAULT_GRACE_MINUTES,
+        ai: AiSettings | None = None,
     ) -> None:
         """Initialize the manager."""
         self.hass = hass
         self.policy = policy
+        self.ai = ai or AiSettings()
+        self._ai_usage: dict[str, Any] = {"day": "", "calls": 0}
+        # Requests whose AI condition is being judged, outside the lock.
+        self._judging: set[str] = set()
+        # The request behind each running script, by the id of its context.
+        self._run_contexts: dict[str, Request] = {}
         self.requests: dict[str, Request] = {}
         self._max_requests = max_requests
         self._grace = timedelta(minutes=grace_minutes)
@@ -162,6 +177,7 @@ class Manager:
     async def async_load(self) -> None:
         """Load the stored requests."""
         data = await self._store.async_load() or {}
+        self._ai_usage = data.get("ai_usage", self._ai_usage)
         for item in data.get("requests", []):
             request = Request(**{k: v for k, v in item.items() if k in _FIELDS})
             self.requests[request.id] = request
@@ -193,7 +209,10 @@ class Manager:
 
     async def _async_save(self) -> None:
         await self._store.async_save(
-            {"requests": [request.as_dict() for request in self.requests.values()]}
+            {
+                "requests": [request.as_dict() for request in self.requests.values()],
+                "ai_usage": self._ai_usage,
+            }
         )
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
@@ -241,6 +260,10 @@ class Manager:
         if request.conditions:
             checker.check_conditions(request.conditions)
         checker.check_actions(request.actions)
+        if request.ai_condition is not None and not (
+            isinstance(request.ai_condition, str) and request.ai_condition.strip()
+        ):
+            raise RequestError("'ai_condition' is a question in plain words")
 
         triggers: list[Any] = []
         conditions: list[Any] = []
@@ -289,6 +312,13 @@ class Manager:
         if request.cooldown < 0:
             raise RequestError("cooldown cannot be negative")
         await self._async_prepare(request, saving=True)
+        if (request.ai_condition or uses_ai_action(request.actions)) and self.ai.model(
+            self.hass
+        ) is None:
+            raise RequestError(
+                "AI steps need an AI Task entity: add one in Home Assistant, "
+                "or choose it in the Whenever options"
+            )
 
     # Changes
 
@@ -369,6 +399,9 @@ class Manager:
                 data[key] = value
             if _SCHEDULE_KEYS & set(changes):
                 data["next_fire"] = None
+            # An answer to another question must not hold back the new one.
+            if data["ai_condition"] != old.ai_condition:
+                data["last_answer"] = None
             # Actions written by a known user must not run with fewer checks.
             data["requested_by"] = old.requested_by or user_id
             # Any change by the agent brings the request within its reach, or it
@@ -643,34 +676,75 @@ class Manager:
             request = self.requests.get(request_id)
             if self._stopped or request is None or request.status != ACTIVE:
                 return
+            if request_id in self._judging:
+                return
             due = request.next_fire
             before = request.as_dict()
-            run = await self._async_should_run(request, run_variables)
-            if request.status == ACTIVE:
-                if run is not None:
-                    request.run_count += 1
-                    request.last_run = dt_util.now().isoformat()
-                    request.last_error = None
-                    if request.max_runs and request.run_count >= request.max_runs:
-                        self._finish(request, DONE)
-                if request.status == ACTIVE and request.scheduled:
-                    self._advance(request, due)
-            # Most ignored firings change nothing: spare the storage.
-            if request.as_dict() != before:
-                await self._async_save()
-            if run is not None:
-                script = script_helper.Script(
-                    self.hass,
-                    run,
-                    f"{DOMAIN} {request.id}",
-                    DOMAIN,
-                    logger=_LOGGER,
+            actions = await self._async_should_run(request, run_variables)
+            if actions is None or not request.ai_condition:
+                await self._async_commit(request, actions, due, before, run_variables)
+                return
+            self._judging.add(request_id)
+        try:
+            holds = await self._async_judge(request)
+            async with self._lock:
+                # Changed, paused or gone while the model was thinking.
+                if (
+                    self._stopped
+                    or self.requests.get(request_id) is not request
+                    or request.status != ACTIVE
+                ):
+                    await self._async_save()
+                    return
+                # The world may have moved on too: check again.
+                actions = (
+                    await self._async_should_run(request, run_variables)
+                    if holds
+                    else None
                 )
-                self._scripts[request.id] = script
-                self.hass.async_create_background_task(
-                    self._async_run(request, script, run_variables),
-                    f"{DOMAIN} run {request.id}",
-                )
+                await self._async_commit(request, actions, due, before, run_variables)
+        finally:
+            self._judging.discard(request_id)
+
+    async def _async_commit(
+        self,
+        request: Request,
+        actions: list[Any] | None,
+        due: str | None,
+        before: dict[str, Any],
+        run_variables: dict[str, Any],
+    ) -> None:
+        """Record a firing and start its actions, if there are any to run."""
+        if actions is not None and request.skip_next:
+            request.skip_next = False
+            actions = None
+        if request.status == ACTIVE:
+            if actions is not None:
+                now = dt_util.now()
+                self._recent_runs.setdefault(request.id, []).append(now)
+                request.run_count += 1
+                request.last_run = now.isoformat()
+                request.last_error = None
+                if request.max_runs and request.run_count >= request.max_runs:
+                    self._finish(request, DONE)
+            if request.status == ACTIVE and request.scheduled:
+                self._advance(request, due)
+        # Most ignored firings change nothing: spare the storage.
+        if request.as_dict() != before:
+            await self._async_save()
+        if actions is not None:
+            script = script_helper.Script(
+                self.hass,
+                actions,
+                f"{DOMAIN} {request.id}",
+                DOMAIN,
+                logger=_LOGGER,
+            )
+            self._scripts[request.id] = script
+            self.hass.async_create_background_task(
+                self._async_run(request, script, run_variables),
+                f"{DOMAIN} run {request.id}",
+            )
 
     async def _async_should_run(
         self, request: Request, run_variables: dict[str, Any]
@@ -686,10 +760,9 @@ class Manager:
             and not recurrence.in_window(dt_util.as_local(now))
         ):
             return None
-        if request.last_run:
-            wait = timedelta(seconds=max(request.cooldown, MIN_COOLDOWN_SECONDS))
-            if now - local_datetime(request.last_run) < wait:
-                return None
+        wait = timedelta(seconds=max(request.cooldown, MIN_COOLDOWN_SECONDS))
+        if request.last_run and now - local_datetime(request.last_run) < wait:
+            return None
         if request.id in self._scripts:
             _LOGGER.info("Request %s is still running, not started again", request.id)
             return None
@@ -697,14 +770,12 @@ class Manager:
             variables=run_variables
         ):
             return None
-        if request.skip_next:
-            request.skip_next = False
-            return None
         recent = [
             moment
             for moment in self._recent_runs.get(request.id, [])
             if now - moment < timedelta(hours=1)
         ]
+        self._recent_runs[request.id] = recent
         if len(recent) >= MAX_RUNS_PER_HOUR:
             self._stop_with_error(
                 request, f"it ran {MAX_RUNS_PER_HOUR} times in an hour"
@@ -715,8 +786,73 @@ class Manager:
         except Exception as err:  # noqa: BLE001 - any failure stops the request
             self._stop_with_error(request, str(err))
             return None
-        self._recent_runs[request.id] = [*recent, now]
         return actions
+
+    # AI steps
+
+    def _take_ai_call(self, request: Request) -> bool:
+        """Count one call to a model, or refuse it past the daily limit."""
+        today = dt_util.now().date().isoformat()
+        if self._ai_usage["day"] != today:
+            self._ai_usage = {"day": today, "calls": 0}
+        if self.ai.daily_limit and self._ai_usage["calls"] >= self.ai.daily_limit:
+            self._notify(request, "ai_limit")
+            return False
+        self._ai_usage["calls"] += 1
+        return True
+
+    async def _async_ask(self, request: Request, text: str, *, act: bool) -> Any:
+        if not self._take_ai_call(request):
+            raise RequestError("The daily limit of AI calls is reached")
+        return await async_run_step(
+            self.hass,
+            self.policy,
+            self.ai,
+            summary=request.summary,
+            text=text,
+            act=act,
+            user_id=request.requested_by,
+        )
+
+    async def _async_judge(self, request: Request) -> bool:
+        """Ask the model whether the AI condition holds; a failure means no."""
+        now = dt_util.now()
+        # The cooldown also spaces the questions, to spare calls.
+        if (
+            request.cooldown
+            and request.last_answer
+            and now - local_datetime(request.last_answer["at"])
+            < timedelta(seconds=request.cooldown)
+        ):
+            return False
+        try:
+            verdict = await self._async_ask(
+                request, cast(str, request.ai_condition), act=False
+            )
+        except Exception as err:  # noqa: BLE001 - recorded on the request
+            _LOGGER.warning("Cannot judge request %s: %s", request.id, err)
+            request.last_error = str(err) or type(err).__name__
+            if not isinstance(err, RequestError):
+                self._notify(request, "failed", error=request.last_error)
+            return False
+        request.last_answer = {
+            "at": now.isoformat(),
+            "answer": verdict["answer"],
+            "reason": str(verdict.get("reason", "")),
+        }
+        return bool(verdict["answer"])
+
+    async def async_ai_action(self, context: Context, instructions: str) -> str:
+        """Carry out the AI action of the running request that calls it."""
+        if (request := self._run_contexts.get(context.id)) is None:
+            raise RequestError("This action only works inside a Whenever request")
+        result = await self._async_ask(request, instructions, act=True)
+        report = str(result.get("report", ""))
+        request.last_report = report
+        await self._async_save()
+        if not result["done"]:
+            raise RequestError(report or "The AI action was not carried out")
+        return report
 
     def _advance(self, request: Request, due: str | None) -> None:
         """Arm the next occurrence of a scheduled request."""
@@ -742,10 +878,10 @@ class Manager:
         script: script_helper.Script,
         run_variables: dict[str, Any],
     ) -> None:
+        context = Context(user_id=request.requested_by)
+        self._run_contexts[context.id] = request
         try:
-            await script.async_run(
-                run_variables, context=Context(user_id=request.requested_by)
-            )
+            await script.async_run(run_variables, context=context)
         except Exception as err:  # noqa: BLE001 - recorded on the request
             _LOGGER.warning("Request %s failed: %s", request.id, err)
             current = self.requests.get(request.id)
@@ -754,6 +890,7 @@ class Manager:
                 self._notify(current, "failed", error=current.last_error)
                 await self._async_save()
         finally:
+            del self._run_contexts[context.id]
             if self._scripts.get(request.id) is script:
                 del self._scripts[request.id]
             await script.async_unload()

@@ -26,6 +26,7 @@ _DEFINITION = {
     probatio.Optional("triggers"): _LIST,
     probatio.Optional("conditions"): _LIST,
     probatio.Optional("actions"): _LIST,
+    probatio.Optional("ai_condition"): probatio.Any(None, cv.string),
     probatio.Optional("at"): probatio.Any(None, cv.string),
     probatio.Optional("recurrence"): probatio.Any(None, dict),
     probatio.Optional("max_runs"): probatio.All(
@@ -103,6 +104,15 @@ async def _async_handle(call: ServiceCall) -> ServiceResponse:
     return {"request": as_response(request)} if call.return_response else None
 
 
+async def _async_ai_action(call: ServiceCall) -> ServiceResponse:
+    try:
+        manager = get_manager(call.hass)
+        report = await manager.async_ai_action(call.context, call.data["instructions"])
+    except (HomeAssistantError, TimeoutError) as err:
+        raise ServiceValidationError(str(err) or "The model took too long") from err
+    return {"report": report} if call.return_response else None
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the actions of the integration."""
@@ -116,3 +126,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 SupportsResponse.ONLY if name == "list" else SupportsResponse.OPTIONAL
             ),
         )
+    hass.services.async_register(
+        DOMAIN,
+        "ai_action",
+        _async_ai_action,
+        schema=probatio.Schema({probatio.Required("instructions"): cv.string}),
+        supports_response=SupportsResponse.OPTIONAL,
+    )

@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant, split_entity_id, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
-from .const import ASSISTANT, MAX_ACTION_STEPS, MAX_DEPTH, MAX_REPEAT
+from .const import AI_ACTION, ASSISTANT, MAX_ACTION_STEPS, MAX_DEPTH, MAX_REPEAT
 
 # Kept from the agent while the protections for unattended runs are on.
 DENIED_DOMAINS = frozenset({"alarm_control_panel", "lock"})
@@ -659,6 +659,17 @@ class PolicyChecker:
             raise PolicyError("'action' must be written as domain.name")
         if not isinstance(data, Mapping) or not isinstance(target, Mapping):
             raise PolicyError("'data' and 'target' must be objects")
+        # The instructions are text for a model, which gets its own checked tools.
+        if action == AI_ACTION:
+            text = data.get("instructions")
+            if (
+                target
+                or set(data) != {"instructions"}
+                or not isinstance(text, str)
+                or not text.strip()
+            ):
+                raise PolicyError(f"{action} takes only data.instructions")
+            return
         if target and set(target) != {"entity_id"}:
             raise PolicyError(
                 "Target single entities with target.entity_id: areas, devices and "

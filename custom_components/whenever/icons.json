@@ -1,5 +1,8 @@
 {
   "services": {
+    "ai_action": {
+      "service": "mdi:creation"
+    },
     "create": {
       "service": "mdi:calendar-plus"
     },

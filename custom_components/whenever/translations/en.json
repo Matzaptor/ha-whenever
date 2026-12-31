@@ -23,7 +23,10 @@
           "grace_minutes": "Minutes of delay accepted",
           "trusted_scripts": "Trusted scripts",
           "allowed_entities": "Allowed entities",
-          "protect_unattended": "Protections for unattended runs"
+          "protect_unattended": "Protections for unattended runs",
+          "ai_task_entity": "AI Task entity for AI steps",
+          "ai_reader_scripts": "Scripts AI steps may read with",
+          "ai_daily_limit": "Maximum AI calls per day"
         },
         "data_description": {
           "excluded_entities": "Always wins. Requests can never watch or act on these, nor on scripts, scenes or groups that contain them.",
@@ -33,7 +36,10 @@
           "grace_minutes": "A scheduled run missed while Home Assistant was off still happens within this delay.",
           "trusted_scripts": "Requests may run these although what is inside them is not allowed, such as a vacuum script that adjusts your alarm. You vouch for everything they do. They must still be exposed and not excluded.",
           "allowed_entities": "Empty: everything. Otherwise requests may name only these, plus people, zones and the sun. Requests written by the agent also need them exposed to Assist.",
-          "protect_unattended": "On: requests written by the agent cannot open doors, gates or windows, touch locks and alarm panels, or run scripts that do. Off: they can do whatever is exposed to Assist, with nobody watching."
+          "protect_unattended": "On: requests written by the agent cannot open doors, gates or windows, touch locks and alarm panels, or run scripts that do. Off: they can do whatever is exposed to Assist, with nobody watching.",
+          "ai_task_entity": "The model that judges AI conditions and carries out AI actions. Empty: the preferred one of Home Assistant.",
+          "ai_reader_scripts": "Scripts that only give information, such as a history report. The model may run them: you vouch that they change nothing.",
+          "ai_daily_limit": "An AI step past this number waits for the next day. 0: no limit, for local models."
         }
       }
     },
@@ -85,6 +91,10 @@
         "cooldown": {
           "name": "Cooldown",
           "description": "Seconds between two runs"
+        },
+        "ai_condition": {
+          "name": "AI condition",
+          "description": "A question in plain words, asked to a model when the other conditions are true"
         }
       }
     },
@@ -135,6 +145,10 @@
         "cooldown": {
           "name": "Cooldown",
           "description": "Seconds between two runs"
+        },
+        "ai_condition": {
+          "name": "AI condition",
+          "description": "A question in plain words, asked to a model when the other conditions are true"
         }
       }
     },
@@ -189,6 +203,16 @@
         "request_id": {
           "name": "Request",
           "description": "Identifier of the request"
+        }
+      }
+    },
+    "ai_action": {
+      "name": "AI action",
+      "description": "Let a model carry out instructions. Works only inside a Whenever request.",
+      "fields": {
+        "instructions": {
+          "name": "Instructions",
+          "description": "Everything the model needs to know"
         }
       }
     }
